@@ -12,11 +12,24 @@ use std::path::{Path, PathBuf};
 
 const LINUX_GUID: &str = "0FC63DAF-8483-4772-8E79-3D69D8477DE4";
 const MIB: u64 = 1024 * 1024;
-const SECTOR: u64 = 512;
+/// Sector size `sfdisk -d` assumes when its dump has no `sector-size:` line.
+const DEFAULT_SECTOR: u64 = 512;
+
+/// The logical sector size, in bytes, that the `start=` and `size=` values of an `sfdisk -d` dump
+/// are counted in. sfdisk states it in a `sector-size:` header line and leaves it out for 512.
+pub fn sector_size(sfdisk_dump: &str) -> Result<u64> {
+    let Some(line) = sfdisk_dump.lines().find_map(|l| l.strip_prefix("sector-size:")) else {
+        return Ok(DEFAULT_SECTOR);
+    };
+    match line.trim().parse::<u64>() {
+        Ok(n) if n > 0 && MIB % n == 0 => Ok(n),
+        _ => bail!("unsupported sector size line in sfdisk dump: {line:?}"),
+    }
+}
 
 /// First free sector after the last partition, aligned up to 1 MiB.
-/// `sfdisk_dump` is the output of `sfdisk -d`.
-pub fn first_free_sector(sfdisk_dump: &str) -> Result<u64> {
+/// `sfdisk_dump` is the output of `sfdisk -d`; `sector` is its [`sector_size`].
+pub fn first_free_sector(sfdisk_dump: &str, sector: u64) -> Result<u64> {
     let mut end = 0u64;
     for line in sfdisk_dump.lines() {
         let (Some(s), Some(z)) = (field(line, "start="), field(line, "size=")) else { continue };
@@ -25,7 +38,7 @@ pub fn first_free_sector(sfdisk_dump: &str) -> Result<u64> {
     if end == 0 {
         bail!("no partitions found; is this a hybrid ISO with a GPT?");
     }
-    let align = MIB / SECTOR;
+    let align = MIB / sector;
     Ok(end.div_ceil(align) * align)
 }
 
@@ -64,8 +77,9 @@ pub fn add_persistence(
     // end of the (larger) target so the space after the ISO is usable.
     ctx.runner.run(ctx.rep, &Cmd::new("sfdisk").args(["--relocate", "gpt-bak-std"]).path(target))?;
     let dump = ctx.runner.capture(ctx.rep, &Cmd::new("sfdisk").arg("-d").path(target))?;
-    let start = first_free_sector(&dump)?;
-    let free_mib = size.saturating_sub(start * SECTOR + MIB) / MIB;
+    let sector = sector_size(&dump)?;
+    let start = first_free_sector(&dump, sector)?;
+    let free_mib = size.saturating_sub(start * sector + MIB) / MIB;
 
     let each = spec.data_size_mib.unwrap_or(256);
     let per_arch = vols.iter().filter(|v| v.arch.is_some()).count() as u64;
@@ -79,7 +93,7 @@ pub fn add_persistence(
     let _ = fs::remove_dir_all(&work);
     fs::create_dir_all(&work)?;
     let mut parts: Vec<Part> = Vec::new();
-    let mut off = start / (MIB / SECTOR);
+    let mut off = start / (MIB / sector);
     for v in &vols {
         let size_mib = if v.arch.is_some() { each } else { shared };
         let image = disk::volume_image(ctx, &work, v, size_mib)?;
@@ -90,8 +104,8 @@ pub fn add_persistence(
     for p in &parts {
         script.push_str(&format!(
             "start={}, size={}, type={}, name=\"{}\"\n",
-            p.offset_mib * MIB / SECTOR,
-            p.size_mib * MIB / SECTOR,
+            p.offset_mib * MIB / sector,
+            p.size_mib * MIB / sector,
             p.guid,
             p.name
         ));
@@ -129,12 +143,35 @@ mod tests {
     #[test]
     fn finds_next_aligned_sector_after_last_partition() {
         // Last partition ends at 760532 -> next MiB boundary (2048 sectors).
-        assert_eq!(first_free_sector(DUMP).unwrap(), 761856);
-        assert_eq!(first_free_sector(DUMP).unwrap() % 2048, 0);
+        assert_eq!(first_free_sector(DUMP, 512).unwrap(), 761856);
+        assert_eq!(first_free_sector(DUMP, 512).unwrap() % 2048, 0);
+    }
+
+    #[test]
+    fn alignment_follows_the_sector_size() {
+        // 1 MiB is 256 sectors of 4096 bytes; the last partition ends at 760532.
+        assert_eq!(first_free_sector(DUMP, 4096).unwrap(), 760576);
+        assert_eq!(first_free_sector(DUMP, 4096).unwrap() % 256, 0);
+    }
+
+    #[test]
+    fn a_4096_byte_sector_dump_is_aligned_in_its_own_units() {
+        let dump = "label: gpt\nunit: sectors\nfirst-lba: 256\nsector-size: 4096\n\n\
+            /dev/loop1p1 : start=         256, size=        1000, type=0FC63DAF-8483-4772-8E79-3D69D8477DE4\n";
+        let sector = sector_size(dump).unwrap();
+        assert_eq!(first_free_sector(dump, sector).unwrap(), 1280);
+    }
+
+    #[test]
+    fn reads_sector_size_from_the_dump_header() {
+        assert_eq!(sector_size(DUMP).unwrap(), 512);
+        assert_eq!(sector_size("label: gpt\nsector-size: 4096\n").unwrap(), 4096);
+        assert!(sector_size("sector-size: 0\n").is_err());
+        assert!(sector_size("sector-size: 3000\n").is_err());
     }
 
     #[test]
     fn rejects_empty_table() {
-        assert!(first_free_sector("label: gpt\n").is_err());
+        assert!(first_free_sector("label: gpt\n", 512).is_err());
     }
 }
