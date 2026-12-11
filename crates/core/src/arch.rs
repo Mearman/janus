@@ -57,6 +57,8 @@ pub struct ArchInfo {
     pub deb: &'static str,
     /// `uname -m` as reported by a running system.
     pub machine: &'static str,
+    /// `std::env::consts::ARCH` when the host itself is this architecture.
+    pub rust_arch: &'static str,
     /// Alpine architecture name.
     pub apk: &'static str,
     /// File UEFI firmware looks for on a removable-media ESP.
@@ -86,6 +88,7 @@ pub const INFO: [ArchInfo; 6] = [
         name: "amd64",
         deb: "amd64",
         machine: "x86_64",
+        rust_arch: "x86_64",
         apk: "x86_64",
         efi_fallback: "BOOTX64.EFI",
         grub_platform: "x86_64-efi",
@@ -112,6 +115,7 @@ pub const INFO: [ArchInfo; 6] = [
         name: "arm64",
         deb: "arm64",
         machine: "aarch64",
+        rust_arch: "aarch64",
         apk: "aarch64",
         efi_fallback: "BOOTAA64.EFI",
         grub_platform: "arm64-efi",
@@ -138,6 +142,7 @@ pub const INFO: [ArchInfo; 6] = [
         name: "armhf",
         deb: "armhf",
         machine: "armv7l",
+        rust_arch: "arm",
         apk: "armv7",
         efi_fallback: "BOOTARM.EFI",
         grub_platform: "arm-efi",
@@ -164,6 +169,7 @@ pub const INFO: [ArchInfo; 6] = [
         name: "i386",
         deb: "i386",
         machine: "i686",
+        rust_arch: "x86",
         apk: "x86",
         efi_fallback: "BOOTIA32.EFI",
         grub_platform: "i386-efi",
@@ -190,6 +196,7 @@ pub const INFO: [ArchInfo; 6] = [
         name: "riscv64",
         deb: "riscv64",
         machine: "riscv64",
+        rust_arch: "riscv64",
         apk: "riscv64",
         efi_fallback: "BOOTRISCV64.EFI",
         grub_platform: "riscv64-efi",
@@ -217,6 +224,7 @@ pub const INFO: [ArchInfo; 6] = [
         name: "loongarch64",
         deb: "loong64",
         machine: "loongarch64",
+        rust_arch: "loongarch64",
         apk: "loongarch64",
         efi_fallback: "BOOTLOONGARCH64.EFI",
         grub_platform: "loongarch64-efi",

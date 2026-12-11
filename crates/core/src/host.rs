@@ -7,17 +7,7 @@ use anyhow::{bail, Result};
 use std::path::Path;
 
 pub fn host_arch() -> Option<Arch> {
-    Arch::ALL.iter().copied().find(|a| {
-        let rust = match a {
-            Arch::Amd64 => "x86_64",
-            Arch::Arm64 => "aarch64",
-            Arch::Armhf => "arm",
-            Arch::I386 => "x86",
-            Arch::Riscv64 => "riscv64",
-            Arch::Loongarch64 => "loongarch64",
-        };
-        rust == std::env::consts::ARCH
-    })
+    Arch::ALL.iter().copied().find(|a| a.info().rust_arch == std::env::consts::ARCH)
 }
 
 pub fn which(tool: &str) -> bool {
