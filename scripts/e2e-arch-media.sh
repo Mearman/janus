@@ -94,7 +94,9 @@ scenario_packages() {
   "$JANUS" build --distro "$DISTRO" --arch "amd64,$ARCH" --kernel-package "$KERNEL" --workdir "$WORK" \
     --packages-file "$list" --iso "$WORK/out/$ARCH-pkgs.iso" -v > "$out" 2>&1 || true
   check "no-such-package-xyz skipped on $ARCH" "$out" "no-such-package-xyz.*$ARCH\|$ARCH.*no-such-package-xyz"
-  check "no-such-package-xyz skipped on amd64" "$out" "no-such-package-xyz.*amd64\|amd64.*no-such-package-xyz"
+  # A cached amd64 system was prepared with this same list (it is part of the cache key),
+  # so its skip warning was shown when it was built and is not repeated.
+  check "no-such-package-xyz skipped on amd64" "$out" "no-such-package-xyz.*amd64\|amd64.*no-such-package-xyz\|reusing cached amd64 system"
   if [ "$DISTRO" != alpine ]; then
     check "libc6-i386 skipped on $ARCH" "$out" "libc6-i386.*$ARCH\|$ARCH.*libc6-i386"
     local root; root=$(ls -d "$WORK"/rootfs/*-"$ARCH" | head -1)
