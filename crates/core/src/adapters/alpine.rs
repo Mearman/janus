@@ -239,6 +239,9 @@ impl OsAdapter for Alpine {
             return Ok(report);
         }
         let ch = Chroot::enter(ctx.runner, ctx.rep, rootfs)?;
+        // A fresh Alpine root has no CA store, so `apk` over HTTPS fails behind a proxy
+        // or on a network with its own CA. Lend it the host's bundle for this step only.
+        let _ca = HostCa::lend(rootfs);
         ch.run("apk", &["update"])?;
         for p in packages {
             // `apk search -e` prints the package name only if it exists for this architecture.
@@ -449,5 +452,36 @@ mod tests {
         assert!(k.starts_with("init-") && k.len() > 8);
         assert_eq!(k, Alpine.cache_key());
         assert!(crate::adapters::get("ubuntu").unwrap().cache_key().is_empty());
+    }
+}
+
+/// The host's CA bundle placed in a root for the duration of a step, then removed
+/// again unless the root already had its own, so no host CA ends up in the image.
+struct HostCa(Option<PathBuf>);
+
+impl HostCa {
+    fn lend(rootfs: &Path) -> Self {
+        let dest = rootfs.join("etc/ssl/certs/ca-certificates.crt");
+        if dest.exists() {
+            return HostCa(None);
+        }
+        let src = std::env::var_os("SSL_CERT_FILE")
+            .map(PathBuf::from)
+            .filter(|p| p.is_file())
+            .unwrap_or_else(|| PathBuf::from("/etc/ssl/certs/ca-certificates.crt"));
+        let placed = dest
+            .parent()
+            .map(|d| std::fs::create_dir_all(d).is_ok())
+            .unwrap_or(false)
+            && std::fs::copy(&src, &dest).is_ok();
+        HostCa(placed.then_some(dest))
+    }
+}
+
+impl Drop for HostCa {
+    fn drop(&mut self) {
+        if let Some(p) = &self.0 {
+            let _ = std::fs::remove_file(p);
+        }
     }
 }
