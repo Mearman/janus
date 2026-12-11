@@ -57,15 +57,15 @@ a kernel + initramfs. Everything else is shared.
 
 ## Host requirements for non-native architectures
 
-Building another architecture uses qemu-user (`qemu-user-static`; the tool
-registers the binfmt handler itself). Booting one under QEMU needs its UEFI
+Building another architecture uses qemu-user (`qemu-user-static`, or `qemu-user` on Ubuntu 26.04, which registers the binfmt handlers itself; otherwise the tool
+registers the handler itself). Booting one under QEMU needs its UEFI
 firmware (`janus doctor` lists what is found):
 
 | architecture | firmware | notes |
 |---|---|---|
 | amd64 | `ovmf` | |
 | arm64 | `qemu-efi-aarch64` | |
-| armhf | `qemu-efi-arm` | |
+| armhf | `qemu-efi-arm` | not in Ubuntu 26.04's archive; Debian's `qemu-efi-arm` is architecture-independent and installs there with `dpkg -i` |
 | i386 | `ovmf-ia32` | the plain image is used; the Secure Boot one faults without SMM |
 | riscv64 | `qemu-efi-riscv64` | machine runs with `acpi=off` so the firmware passes a device tree |
 | loongarch64 | edk2 `QEMU_EFI-pflash.raw` under `/usr/share/edk2/loongarch64/` | no Debian/Ubuntu package on Ubuntu 24.04; QEMU 8.2 loads it with `-bios`. A prebuilt image is published at github.com/rust-osdev/ovmf-prebuilt (`loongarch64/code.fd`). |
@@ -85,7 +85,7 @@ per-architecture overlay staying on its own volume
 output types for an added architecture: `packages.list` skipping unavailable
 packages, a hybrid ISO gaining a data partition, a loop block device (refused
 without `--yes-erase`) and an installed image with a root per architecture.
-All four have passed for riscv64 and armhf on Ubuntu and for i386 and loongarch64 on Alpine
+All four have passed for riscv64 and armhf on Ubuntu (armhf also after the virtio-mmio change, on an Ubuntu 26.04 host building the noble suite) and for i386 and loongarch64 on Alpine
 (`DISTRO=alpine KERNEL=linux-lts`); the other distro and architecture pairings have not been run.
 `scripts/e2e-4kn.sh` writes amd64 media to a 4096-byte-sector loop device and boots it with 4096-byte guest blocks.
 `scripts/e2e-all-arch.sh` builds one ISO with all six architectures from a single command and boots
