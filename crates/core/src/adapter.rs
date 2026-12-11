@@ -60,6 +60,12 @@ pub trait OsAdapter: Send + Sync {
         Ok(())
     }
 
+    /// Changes whenever the adapter's own build inputs change (for example an
+    /// embedded script), so cached systems prepared by older code are rebuilt.
+    fn cache_key(&self) -> String {
+        String::new()
+    }
+
     /// Host tools this adapter needs, beyond the ones every build needs.
     fn required_tools(&self) -> &'static [&'static str] {
         &[]

@@ -110,6 +110,12 @@ impl OsAdapter for Alpine {
         &["curl", "tar"]
     }
 
+    fn cache_key(&self) -> String {
+        // The initramfs embeds this script, so a change must rebuild cached systems.
+        let h = INIT_SCRIPT.bytes().fold(0xcbf29ce484222325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3));
+        format!("init-{h:016x}")
+    }
+
     fn fetch_rootfs(&self, ctx: &Ctx, arch: Arch, dest: &Path) -> Result<()> {
         host::ensure_emulation(ctx.runner, ctx.rep, arch)?;
         let host_arch = host::host_arch().context("unsupported host architecture")?;
@@ -427,5 +433,13 @@ mod tests {
         for m in ["JANUS-BOOT-OK", "JANUS-HOME-SOURCE", "JANUS-HOME-FILE", "JANUS-SYS-FILE", "JANUS-DONE"] {
             assert!(SELFTEST.contains(m));
         }
+    }
+
+    #[test]
+    fn cache_key_tracks_the_embedded_init_script() {
+        let k = Alpine.cache_key();
+        assert!(k.starts_with("init-") && k.len() > 8);
+        assert_eq!(k, Alpine.cache_key());
+        assert!(crate::adapters::get("ubuntu").unwrap().cache_key().is_empty());
     }
 }

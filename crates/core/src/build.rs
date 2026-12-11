@@ -14,9 +14,9 @@ use std::path::PathBuf;
 
 /// Everything that determines a prepared system; if it changes the cached
 /// rootfs is rebuilt.
-fn fingerprint(spec: &BuildSpec, adapter_id: &str, suite: &str, arch: Arch) -> String {
+fn fingerprint(spec: &BuildSpec, adapter_id: &str, adapter_key: &str, suite: &str, arch: Arch) -> String {
     format!(
-        "{adapter_id}|{suite}|{arch}|{:?}|{:?}|{:?}|selftest={}|v1",
+        "{adapter_id}|{adapter_key}|{suite}|{arch}|{:?}|{:?}|{:?}|selftest={}|v1",
         spec.packages, spec.kernel_package, spec.mirror, spec.selftest
     )
 }
@@ -50,7 +50,7 @@ pub fn build(runner: &dyn Runner, rep: &dyn Reporter, spec: &BuildSpec) -> Resul
         let rootfs = spec.workdir.join("rootfs").join(&name);
         let bootdir = spec.workdir.join("boot").join(&name);
         let marker = spec.workdir.join("rootfs").join(format!("{name}.done"));
-        let fp = fingerprint(spec, adapter.id(), &suite, arch);
+        let fp = fingerprint(spec, adapter.id(), &adapter.cache_key(), &suite, arch);
 
         let cached = fs::read_to_string(&marker).map(|m| m == fp).unwrap_or(false)
             && bootdir.join("vmlinuz").exists()
