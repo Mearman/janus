@@ -1,15 +1,31 @@
 # janus
 
-Build one bootable medium that boots **x86-64 and ARM64** machines natively
-(UEFI), as an ISO, a raw disk image, or written straight to a drive, with
-optional persistence that is shared across architectures.
+Build one bootable medium that boots machines of **several CPU architectures**
+natively (UEFI), as an ISO, a raw disk image, or written straight to a drive,
+with optional persistence that is shared across architectures.
+
+| architecture | `--arch` | EFI loader | verified under QEMU on |
+|---|---|---|---|
+| x86-64 | `amd64` | `BOOTX64.EFI` | Ubuntu, Alpine |
+| ARM64 | `arm64` | `BOOTAA64.EFI` | Ubuntu, Alpine |
+| 32-bit ARM | `armhf` | `BOOTARM.EFI` | Ubuntu |
+| 32-bit x86 | `i386` | `BOOTIA32.EFI` | Alpine |
+| RISC-V 64 | `riscv64` | `BOOTRISCV64.EFI` | Ubuntu |
+| LoongArch64 | `loongarch64` | `BOOTLOONGARCH64.EFI` | Alpine |
+
+Any subset can share one medium (`--arch amd64,riscv64`). Which distro
+publishes which architecture differs: Ubuntu has no i386 or loongarch64 system,
+Debian bookworm has no riscv64, and Alpine's loongarch64 kernel is `linux-lts`.
+A build for an architecture the chosen distro does not publish fails before any
+work starts.
 
 ```
 janus build --iso out.iso                          # RAM-only live system
 janus build --image disk.img --persistence full    # shared /home + per-arch overlays
 janus build --device /dev/sdX --yes-erase /dev/sdX --persistence installed
 janus persist-add --target usb.img --persistence data-only   # add a data partition to a written ISO
-janus test-boot --iso out.iso --arch arm64         # boot under QEMU (OVMF / AAVMF)
+janus build --iso out.iso --arch amd64,riscv64    # choose architectures
+janus test-boot --iso out.iso --arch arm64         # boot under QEMU with that architecture's firmware
 janus doctor                                       # check host tools
 ```
 
@@ -22,6 +38,12 @@ janus doctor                                       # check host tools
 | `helper` | `janus-helper`, the only component that runs as root (via `pkexec`, see `packaging/`) |
 | `gui` | GPUI front end; runs as the normal user and talks to the helper |
 
+Every per-architecture fact (loader name, GRUB platform and package, serial
+console, QEMU machine and firmware, qemu-user interpreter, distro-specific
+names) lives in one table in `crates/core/src/arch.rs`. Adding an architecture
+means adding a variant and a table entry, plus any name mappings in the
+adapters; the compose, layout and target code does not change.
+
 Distributions are adapters (`ubuntu`, `debian`, `alpine`). An adapter fetches a
 root filesystem per architecture, configures it, installs packages and produces
 a kernel + initramfs. Everything else is shared.
@@ -33,11 +55,34 @@ a kernel + initramfs. Everything else is shared.
 * **full** – shared `/home` plus a `persist-<arch>` overlay for `/etc /usr /var /opt`.
 * **installed** – a writable root partition per architecture and a shared `/home` (disk outputs only).
 
+## Host requirements for non-native architectures
+
+Building another architecture uses qemu-user (`qemu-user-static`; the tool
+registers the binfmt handler itself). Booting one under QEMU needs its UEFI
+firmware (`janus doctor` lists what is found):
+
+| architecture | firmware | notes |
+|---|---|---|
+| amd64 | `ovmf` | |
+| arm64 | `qemu-efi-aarch64` | |
+| armhf | `qemu-efi-arm` | |
+| i386 | `ovmf-ia32` | the plain image is used; the Secure Boot one faults without SMM |
+| riscv64 | `qemu-efi-riscv64` | machine runs with `acpi=off` so the firmware passes a device tree |
+| loongarch64 | edk2 `QEMU_EFI-pflash.raw` under `/usr/share/edk2/loongarch64/` | no Debian/Ubuntu package on Ubuntu 24.04; QEMU 8.2 loads it with `-bios`. A prebuilt image is published at github.com/rust-osdev/ovmf-prebuilt (`loongarch64/code.fd`). |
+
+Also needed: `qemu-system-misc` (riscv64, loongarch64), `qemu-system-arm`, `qemu-system-x86`.
+
 ## Testing
 
 `cargo test` runs unit tests, including headless GPUI tests. `scripts/e2e.sh`
-builds media and boots them under QEMU on both architectures
+builds media and boots them under QEMU on amd64 and arm64
 (`DISTRO=ubuntu|alpine scripts/e2e.sh all`; needs root and the tools `janus doctor` lists).
+`scripts/e2e-arch.sh <arch>` checks one added architecture alongside amd64:
+RAM-only boot, a `/home` file written on amd64 appearing on it, and its
+per-architecture overlay staying on its own volume
+(`DISTRO=alpine KERNEL=linux-lts scripts/e2e-arch.sh loongarch64`).
+A GUI test that drives a real build through `janus-helper` runs on request:
+`JANUS_REAL_HELPER=... JANUS_REAL_WORKDIR=... cargo test -p janus-gui -- --ignored real_helper`.
 
 ## Not covered
 
