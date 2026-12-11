@@ -241,8 +241,8 @@ impl OsAdapter for Alpine {
         let ch = Chroot::enter(ctx.runner, ctx.rep, rootfs)?;
         // A fresh Alpine root has no CA store, so `apk` over HTTPS fails behind a proxy
         // or on a network with its own CA. Lend it the host's bundle for this step only.
-        let _ca = HostCa::lend(rootfs);
-        ch.run("apk", &["update"])?;
+        let ca = HostCa::lend(rootfs);
+        ca.apk(&ch, &["update"])?;
         for p in packages {
             // `apk search -e` prints the package name only if it exists for this architecture.
             let found = ch
@@ -261,7 +261,7 @@ impl OsAdapter for Alpine {
         if !report.installed.is_empty() {
             let mut args = vec!["add", "--no-cache"];
             args.extend(report.installed.iter().map(|s| s.as_str()));
-            ch.run("apk", &args)?;
+            ca.apk(&ch, &args)?;
         }
         Ok(report)
     }
@@ -455,44 +455,41 @@ mod tests {
     }
 }
 
-/// The host's CA bundle placed in a root for the duration of a step. The root's own
-/// bundle, if any, is set aside and put back afterwards, so no host CA ends up in the image.
-struct HostCa {
-    dest: PathBuf,
-    saved: Option<PathBuf>,
-    placed: bool,
-}
+/// The host's CA bundle (named by `SSL_CERT_FILE`) copied into a root for the duration
+/// of a step, then removed, so no host CA ends up in the image. apk honours that
+/// variable but not a bundle dropped into /etc/ssl, hence it is passed by name.
+struct HostCa(Option<PathBuf>);
 
 impl HostCa {
+    const IN_ROOT: &'static str = "/tmp/janus-host-ca.crt";
+
     fn lend(rootfs: &Path) -> Self {
-        let dest = rootfs.join("etc/ssl/certs/ca-certificates.crt");
-        let src = std::env::var_os("SSL_CERT_FILE")
-            .map(PathBuf::from)
-            .filter(|p| p.is_file())
-            .unwrap_or_else(|| PathBuf::from("/etc/ssl/certs/ca-certificates.crt"));
-        let mut me = HostCa { dest, saved: None, placed: false };
-        if !src.is_file() || me.dest.parent().map(fs::create_dir_all).transpose().is_err() {
-            return me;
+        let Some(src) = std::env::var_os("SSL_CERT_FILE").map(PathBuf::from).filter(|p| p.is_file())
+        else {
+            return HostCa(None);
+        };
+        let dest = rootfs.join(Self::IN_ROOT.trim_start_matches('/'));
+        let placed = dest.parent().map(|d| fs::create_dir_all(d).is_ok()).unwrap_or(false)
+            && fs::copy(&src, &dest).is_ok();
+        HostCa(placed.then_some(dest))
+    }
+
+    /// Run `apk` in the chroot, with the borrowed bundle when there is one.
+    fn apk(&self, ch: &Chroot, args: &[&str]) -> Result<()> {
+        if self.0.is_none() {
+            return ch.run("apk", args);
         }
-        if me.dest.exists() {
-            let saved = me.dest.with_extension("crt.janus-orig");
-            if fs::rename(&me.dest, &saved).is_err() {
-                return me;
-            }
-            me.saved = Some(saved);
-        }
-        me.placed = fs::copy(&src, &me.dest).is_ok();
-        me
+        let var = format!("SSL_CERT_FILE={}", Self::IN_ROOT);
+        let mut all = vec![var.as_str(), "apk"];
+        all.extend_from_slice(args);
+        ch.run("env", &all)
     }
 }
 
 impl Drop for HostCa {
     fn drop(&mut self) {
-        if self.placed {
-            let _ = fs::remove_file(&self.dest);
-        }
-        if let Some(saved) = &self.saved {
-            let _ = fs::rename(saved, &self.dest);
+        if let Some(p) = &self.0 {
+            let _ = fs::remove_file(p);
         }
     }
 }
