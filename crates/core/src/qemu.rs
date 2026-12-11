@@ -44,27 +44,10 @@ fn first_existing(paths: &[&str]) -> Option<PathBuf> {
 
 /// (code, vars-template) firmware images for `arch`.
 pub fn firmware(arch: Arch) -> Result<(PathBuf, PathBuf)> {
-    let found = match arch {
-        Arch::Amd64 => (
-            first_existing(&[
-                "/usr/share/OVMF/OVMF_CODE_4M.fd",
-                "/usr/share/OVMF/OVMF_CODE.fd",
-                "/usr/share/edk2/ovmf/OVMF_CODE.fd",
-            ]),
-            first_existing(&[
-                "/usr/share/OVMF/OVMF_VARS_4M.fd",
-                "/usr/share/OVMF/OVMF_VARS.fd",
-                "/usr/share/edk2/ovmf/OVMF_VARS.fd",
-            ]),
-        ),
-        Arch::Arm64 => (
-            first_existing(&["/usr/share/AAVMF/AAVMF_CODE.fd", "/usr/share/edk2/aarch64/QEMU_EFI-pflash.raw"]),
-            first_existing(&["/usr/share/AAVMF/AAVMF_VARS.fd", "/usr/share/edk2/aarch64/vars-template-pflash.raw"]),
-        ),
-    };
-    match found {
+    let q = &arch.info().qemu;
+    match (first_existing(q.code), first_existing(q.vars)) {
         (Some(c), Some(v)) => Ok((c, v)),
-        _ => bail!("UEFI firmware for {arch} not found (install ovmf / qemu-efi-aarch64)"),
+        _ => bail!("UEFI firmware for {arch} not found (install {})", q.firmware_package),
     }
 }
 
@@ -75,40 +58,26 @@ pub fn command(t: &BootTest) -> Result<Command> {
     let vars = t.workdir.join(format!("vars-{}.fd", t.arch.deb()));
     std::fs::copy(&vars_tpl, &vars)?;
 
+    let q = &t.arch.info().qemu;
     let host_native = crate::host::host_arch() == Some(t.arch) && Path::new("/dev/kvm").exists();
-    let mut c;
-    match t.arch {
-        Arch::Amd64 => {
-            c = Command::new("qemu-system-x86_64");
-            c.args(["-machine", "q35"]);
-        }
-        Arch::Arm64 => {
-            c = Command::new("qemu-system-aarch64");
-            c.args(["-machine", "virt"]);
-        }
-    }
+    let mut c = Command::new(q.binary);
+    c.args(["-machine", q.machine]);
     if host_native {
         c.args(["-accel", "kvm", "-cpu", "host"]);
     } else {
-        c.args(["-accel", "tcg", "-cpu", "max"]);
+        c.args(["-accel", "tcg", "-cpu", q.cpu]);
     }
     c.args(["-m", &t.memory_mib.to_string(), "-smp", "2", "-nographic", "-no-reboot"]);
     c.arg("-drive").arg(format!("if=pflash,format=raw,readonly=on,file={}", code.display()));
     c.arg("-drive").arg(format!("if=pflash,format=raw,file={}", vars.display()));
 
     if let Some(iso) = &t.cdrom {
-        match t.arch {
-            Arch::Amd64 => {
-                c.arg("-cdrom").arg(iso);
-            }
-            Arch::Arm64 => {
-                c.args(["-device", "virtio-scsi-pci,id=scsi0"]);
-                c.arg("-drive").arg(format!(
-                    "if=none,id=cd0,media=cdrom,readonly=on,file={}",
-                    iso.display()
-                ));
-                c.args(["-device", "scsi-cd,drive=cd0,bootindex=1"]);
-            }
+        if q.scsi_cdrom {
+            c.args(["-device", "virtio-scsi-pci,id=scsi0"]);
+            c.arg("-drive").arg(format!("if=none,id=cd0,media=cdrom,readonly=on,file={}", iso.display()));
+            c.args(["-device", "scsi-cd,drive=cd0,bootindex=1"]);
+        } else {
+            c.arg("-cdrom").arg(iso);
         }
     }
     for (i, d) in t.disks.iter().enumerate() {
@@ -117,8 +86,8 @@ pub fn command(t: &BootTest) -> Result<Command> {
         c.arg("-device").arg(format!("virtio-blk-pci,drive=d{i}{boot}"));
     }
     c.args(["-device", "virtio-rng-pci"]);
-    if t.arch == Arch::Arm64 {
-        // Not strictly needed, but keeps the arm64 console output flowing on TCG.
+    if q.scsi_cdrom {
+        // Not strictly needed, but keeps the console output flowing on TCG.
         c.args(["-net", "none"]);
     }
     c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());

@@ -39,8 +39,9 @@ impl DebianFamily {
         }
         match (self.flavor, arch) {
             (Flavor::Debian, _) => "http://deb.debian.org/debian".into(),
-            (Flavor::Ubuntu, Arch::Amd64) => "http://archive.ubuntu.com/ubuntu".into(),
-            (Flavor::Ubuntu, Arch::Arm64) => "http://ports.ubuntu.com/ubuntu-ports".into(),
+            // Ubuntu serves only the two x86 architectures from the main archive.
+            (Flavor::Ubuntu, Arch::Amd64 | Arch::I386) => "http://archive.ubuntu.com/ubuntu".into(),
+            (Flavor::Ubuntu, _) => "http://ports.ubuntu.com/ubuntu-ports".into(),
         }
     }
 
@@ -54,7 +55,7 @@ impl DebianFamily {
         }
         match self.flavor {
             Flavor::Ubuntu => "linux-image-generic".into(),
-            Flavor::Debian => format!("linux-image-{}", arch.deb()),
+            Flavor::Debian => arch.info().debian_kernel.to_string(),
         }
     }
 
@@ -82,6 +83,22 @@ impl OsAdapter for DebianFamily {
 
     fn required_tools(&self) -> &'static [&'static str] {
         &["debootstrap"]
+    }
+
+    fn supports(&self, suite: &str, arch: Arch) -> Result<()> {
+        let id = self.id();
+        match (self.flavor, arch) {
+            (_, Arch::Loongarch64) => bail!(
+                "{id} does not publish loongarch64 in a stable release; use the alpine adapter for that architecture"
+            ),
+            (Flavor::Ubuntu, Arch::I386) => bail!(
+                "ubuntu no longer publishes an i386 system (only libraries); use debian or alpine for i386"
+            ),
+            (Flavor::Debian, Arch::Riscv64) if matches!(suite, "bookworm" | "bullseye" | "buster") => bail!(
+                "debian {suite} has no riscv64 port; use suite trixie or later, or ubuntu/alpine"
+            ),
+            _ => Ok(()),
+        }
     }
 
     fn default_suite(&self) -> &'static str {
@@ -122,7 +139,7 @@ impl OsAdapter for DebianFamily {
         let ch = Chroot::enter(ctx.runner, ctx.rep, dest)?;
         ch.run("apt-get", &["update"])?;
         let kernel = self.kernel_package(ctx, arch);
-        let grub = format!("grub-efi-{}-bin", arch.deb());
+        let grub = arch.info().grub_package.to_string();
         let mut pkgs: Vec<&str> = vec![
             "-y",
             "--no-install-recommends",
@@ -383,8 +400,31 @@ mod tests {
         assert!(a.persistence_volumes(Persistence::None, &Arch::ALL).is_empty());
         assert_eq!(a.persistence_volumes(Persistence::DataOnly, &Arch::ALL).len(), 1);
         let full = a.persistence_volumes(Persistence::Full, &Arch::ALL);
-        assert_eq!(full.len(), 3);
+        assert_eq!(full.len(), 1 + Arch::ALL.len());
         // /home must only be on the shared volume.
         assert!(full.iter().filter(|v| v.conf.contains("/home")).all(|v| v.arch.is_none()));
+    }
+
+    #[test]
+    fn unpublished_architectures_fail_fast_with_a_reason() {
+        let u = DebianFamily::ubuntu();
+        let d = DebianFamily::debian();
+        assert!(u.supports("noble", Arch::Riscv64).is_ok());
+        assert!(u.supports("noble", Arch::Armhf).is_ok());
+        assert!(u.supports("noble", Arch::I386).unwrap_err().to_string().contains("i386"));
+        assert!(d.supports("bookworm", Arch::I386).is_ok());
+        assert!(d.supports("bookworm", Arch::Riscv64).unwrap_err().to_string().contains("riscv64"));
+        assert!(d.supports("trixie", Arch::Riscv64).is_ok());
+        assert!(d.supports("trixie", Arch::Loongarch64).unwrap_err().to_string().contains("alpine"));
+    }
+
+    #[test]
+    fn mirrors_follow_the_architecture() {
+        let spec = crate::spec::BuildSpec::new("ubuntu", crate::spec::Output::Iso { path: "/x".into() }, "/w".into());
+        let ctx = Ctx { runner: &crate::runner::LocalRunner::default(), rep: &crate::event::NullReporter, spec: &spec };
+        let u = DebianFamily::ubuntu();
+        assert!(u.mirror(&ctx, Arch::I386).contains("archive.ubuntu.com"));
+        assert!(u.mirror(&ctx, Arch::Riscv64).contains("ports.ubuntu.com"));
+        assert!(u.mirror(&ctx, Arch::Armhf).contains("ports.ubuntu.com"));
     }
 }

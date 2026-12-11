@@ -78,7 +78,7 @@ impl BuildSpec {
         Self {
             distro: distro.into(),
             suite: None,
-            archs: Arch::ALL.to_vec(),
+            archs: Arch::DEFAULT.to_vec(),
             output,
             persistence: Persistence::None,
             packages: Vec::new(),

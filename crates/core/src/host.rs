@@ -7,11 +7,17 @@ use anyhow::{bail, Result};
 use std::path::Path;
 
 pub fn host_arch() -> Option<Arch> {
-    match std::env::consts::ARCH {
-        "x86_64" => Some(Arch::Amd64),
-        "aarch64" => Some(Arch::Arm64),
-        _ => None,
-    }
+    Arch::ALL.iter().copied().find(|a| {
+        let rust = match a {
+            Arch::Amd64 => "x86_64",
+            Arch::Arm64 => "aarch64",
+            Arch::Armhf => "arm",
+            Arch::I386 => "x86",
+            Arch::Riscv64 => "riscv64",
+            Arch::Loongarch64 => "loongarch64",
+        };
+        rust == std::env::consts::ARCH
+    })
 }
 
 pub fn which(tool: &str) -> bool {
@@ -38,28 +44,13 @@ pub fn missing_tools(tools: &[&str]) -> Vec<String> {
     tools.iter().filter(|t| !which(t)).map(|t| t.to_string()).collect()
 }
 
-fn binfmt_name(arch: Arch) -> (&'static str, &'static str, &'static str) {
-    // (binfmt entry, qemu-user binary, register string)
-    match arch {
-        Arch::Arm64 => (
-            "qemu-aarch64",
-            "/usr/bin/qemu-aarch64-static",
-            r":qemu-aarch64:M::\x7fELF\x02\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\xb7\x00:\xff\xff\xff\xff\xff\xff\xff\x00\xff\xff\xff\xff\xff\xff\xff\xff\xfe\xff\xff\xff:/usr/bin/qemu-aarch64-static:F",
-        ),
-        Arch::Amd64 => (
-            "qemu-x86_64",
-            "/usr/bin/qemu-x86_64-static",
-            r":qemu-x86_64:M::\x7fELF\x02\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\x3e\x00:\xff\xff\xff\xff\xff\xff\xff\x00\xff\xff\xff\xff\xff\xff\xff\xff\xfe\xff\xff\xff:/usr/bin/qemu-x86_64-static:F",
-        ),
-    }
-}
-
 /// Make sure binaries of `arch` can run on this host (native or via qemu-user).
 pub fn ensure_emulation(runner: &dyn Runner, rep: &dyn Reporter, arch: Arch) -> Result<()> {
     if host_arch() == Some(arch) {
         return Ok(());
     }
-    let (name, bin, reg) = binfmt_name(arch);
+    let info = &arch.info().binfmt;
+    let (name, bin, reg) = (info.name, info.interpreter, info.register_string());
     if !Path::new(bin).exists() {
         bail!("{arch} builds on this host need qemu-user-static ({bin} not found)");
     }

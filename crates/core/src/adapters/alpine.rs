@@ -63,7 +63,7 @@ pub fn find_package_version(index: &str, package: &str) -> Option<String> {
 }
 
 fn apk_arch(arch: Arch) -> &'static str {
-    arch.machine()
+    arch.apk()
 }
 
 /// Download and unpack `package` (a `.apk`, which is a gzip'd tar) for `arch`
@@ -118,8 +118,8 @@ impl OsAdapter for Alpine {
         fs::create_dir_all(&cache)?;
 
         // The static apk runs natively on the host and installs for any architecture.
-        let tools = cache.join(format!("apk-tools-{}", host_arch.machine()));
-        let keys = cache.join(format!("keys-{}", arch.machine()));
+        let tools = cache.join(format!("apk-tools-{}", host_arch.apk()));
+        let keys = cache.join(format!("keys-{}", arch.apk()));
         if !tools.join("sbin/apk.static").exists() {
             let _ = fs::remove_dir_all(&tools);
             fetch_apk(ctx, &repo, apk_arch(host_arch), "apk-tools-static", &cache, &tools)?;
@@ -131,7 +131,7 @@ impl OsAdapter for Alpine {
         // apk reads trusted keys from inside the target root.
         let key_dir = dest.join("etc/apk/keys");
         fs::create_dir_all(&key_dir)?;
-        let arch_keys = keys.join("usr/share/apk/keys").join(arch.machine());
+        let arch_keys = keys.join("usr/share/apk/keys").join(arch.apk());
         for e in fs::read_dir(&arch_keys).with_context(|| format!("reading {}", arch_keys.display()))? {
             let p = e?.path();
             if p.extension().is_some_and(|x| x == "pub") {
@@ -150,7 +150,7 @@ impl OsAdapter for Alpine {
             &Cmd::new(tools.join("sbin/apk.static").to_string_lossy())
                 .arg("--root")
                 .path(dest)
-                .args(["--arch", arch.machine(), "--initdb", "--no-cache", "-X"])
+                .args(["--arch", arch.apk(), "--initdb", "--no-cache", "-X"])
                 .arg(format!("{repo}/main"))
                 .arg("-X")
                 .arg(format!("{repo}/community"))

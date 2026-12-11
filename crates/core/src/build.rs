@@ -25,6 +25,9 @@ pub fn build(runner: &dyn Runner, rep: &dyn Reporter, spec: &BuildSpec) -> Resul
     spec.validate()?;
     let adapter = adapter::get(&spec.distro)?;
     let suite = spec.suite.clone().unwrap_or_else(|| adapter.default_suite().to_string());
+    for &arch in &spec.archs {
+        adapter.supports(&suite, arch)?;
+    }
     let ctx = Ctx { runner, rep, spec };
     let total = spec.archs.len() + 2;
     let stage = |i: usize, name: &str| {

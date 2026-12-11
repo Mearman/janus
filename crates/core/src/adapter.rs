@@ -54,6 +54,12 @@ pub trait OsAdapter: Send + Sync {
     fn id(&self) -> &'static str;
     fn default_suite(&self) -> &'static str;
 
+    /// Whether this distribution publishes `arch`. Checked before any work
+    /// starts so an impossible build fails fast with a clear message.
+    fn supports(&self, _suite: &str, _arch: Arch) -> Result<()> {
+        Ok(())
+    }
+
     /// Host tools this adapter needs, beyond the ones every build needs.
     fn required_tools(&self) -> &'static [&'static str] {
         &[]

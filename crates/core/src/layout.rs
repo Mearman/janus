@@ -36,11 +36,13 @@ pub fn grub_cfg(spec: &BuildSpec, adapter: &dyn OsAdapter, archs: &[(Arch, BootA
     let mut s = String::new();
     s.push_str(&format!("set timeout={}\nset default=0\n", if spec.selftest { 1 } else { 5 }));
     if spec.selftest {
-        // Make the boot menu visible on a serial console (x86 only; arm64 firmware
-        // already routes its console there).
-        s.push_str(
-            "if [ \"$grub_cpu\" = \"x86_64\" ]; then\n  serial --unit=0 --speed=115200\n  terminal_input serial console\n  terminal_output serial console\nfi\n",
-        );
+        // Make the boot menu visible on a serial console. Only the x86 ports
+        // need this; other firmware already routes its console there.
+        let x86: Vec<_> = crate::arch::INFO.iter().filter(|i| i.grub_serial).map(|i| format!("\"$grub_cpu\" = \"{}\"", i.grub_cpu)).collect();
+        s.push_str(&format!(
+            "if [ {} ]; then\n  serial --unit=0 --speed=115200\n  terminal_input serial console\n  terminal_output serial console\nfi\n",
+            x86.join(" -o ")
+        ));
     }
     let mut first = true;
     for (arch, _) in archs {
