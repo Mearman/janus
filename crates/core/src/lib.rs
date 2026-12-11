@@ -14,6 +14,7 @@ pub mod host;
 pub mod hybrid;
 pub mod layout;
 pub mod persist;
+pub mod protocol;
 pub mod qemu;
 pub mod runner;
 pub mod spec;
