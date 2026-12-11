@@ -94,7 +94,12 @@ fn fetch_apk(ctx: &Ctx, repo: &str, arch: &str, package: &str, cache: &Path, des
         fs::rename(&tmp, &file)?;
     }
     fs::create_dir_all(dest)?;
-    ctx.runner.run(ctx.rep, &Cmd::new("tar").arg("-xzf").path(&file).arg("-C").path(dest))
+    // `.apk` files carry an `APK-TOOLS.checksum.*` pax extended header that GNU tar does not know and
+    // reports once per member; `no-unknown-keyword` silences exactly that warning class.
+    ctx.runner.run(
+        ctx.rep,
+        &Cmd::new("tar").arg("--warning=no-unknown-keyword").arg("-xzf").path(&file).arg("-C").path(dest),
+    )
 }
 
 impl OsAdapter for Alpine {
