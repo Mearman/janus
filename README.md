@@ -87,6 +87,8 @@ packages, a hybrid ISO gaining a data partition, a loop block device (refused
 without `--yes-erase`) and an installed image with a root per architecture.
 All four have passed for riscv64 and armhf on Ubuntu and for i386 and loongarch64 on Alpine
 (`DISTRO=alpine KERNEL=linux-lts`); the other distro and architecture pairings have not been run.
+`scripts/e2e-all-arch.sh` builds one ISO with all six architectures from a single command and boots
+each architecture from it with its own firmware (`DISTRO=alpine KERNEL=linux-lts`; Alpine publishes all six).
 A GUI test that drives a real build through `janus-helper` runs on request:
 `JANUS_REAL_HELPER=... JANUS_REAL_WORKDIR=... cargo test -p janus-gui -- --ignored real_helper`.
 
