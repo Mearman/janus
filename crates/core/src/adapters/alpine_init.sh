@@ -59,8 +59,12 @@ else
     [ -n "$MEDIA" ] || die "no janus.media= and no root= on the kernel command line"
     find_medium() {
         for sys in /sys/class/block/*; do
-            d="/dev/${sys##*/}"
+            n="${sys##*/}"
+            d="/dev/$n"
             [ -b "$d" ] || continue
+            # A disk that has partitions is searched through them: mounting the whole
+            # disk (valid for a hybrid ISO) would keep its partitions from mounting later.
+            for part in "$sys"/"$n"?*; do [ -e "$part/partition" ] && continue 2; done
             if mount -o ro "$d" /medium 2>/dev/null; then
                 if [ -f "/medium$MEDIA/filesystem.squashfs" ]; then
                     return 0
