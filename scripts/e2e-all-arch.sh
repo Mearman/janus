@@ -10,6 +10,10 @@ WORK=${WORK:-janus-work}
 DISTRO=${DISTRO:-alpine}
 KERNEL=${KERNEL:-linux-lts}
 TIMEOUT=${TIMEOUT:-1700}
+# Alpine's armv7 linux-lts is built without CONFIG_PCI_HOST_GENERIC, so QEMU's "virt" PCI bus
+# (and the virtio-scsi CD-ROM on it) is never probed: armhf builds on Alpine but cannot be
+# shown to boot there. It is included in the ISO and boots on Ubuntu (scripts/e2e-arch.sh).
+if [ "$DISTRO" = alpine ]; then NOBOOT=${NOBOOT:-armhf}; else NOBOOT=${NOBOOT:-}; fi
 ISO="$WORK/out/all-arch.iso"
 mkdir -p "$WORK/out"
 fail=0
@@ -19,6 +23,10 @@ echo "== one command builds a single ISO for all six architectures ($DISTRO)"
 echo "  ok    built $(du -h "$ISO" | cut -f1) $ISO"
 for pair in amd64:x86_64 arm64:aarch64 armhf:armv7l i386:i686 riscv64:riscv64 loongarch64:loongarch64; do
   arch=${pair%%:*} m=${pair##*:} log="$WORK/all-$arch.log"
+  if [[ " ${NOBOOT//,/ } " == *" $arch "* ]]; then
+    echo "== $arch is in the ISO but not booted on $DISTRO (unsupported under QEMU virt, see the note above)"
+    continue
+  fi
   echo "== $arch boots from the same ISO with its own firmware"
   "$JANUS" test-boot --iso "$ISO" --arch "$arch" --timeout "$TIMEOUT" --log "$log" >/dev/null 2>&1 || true
   for pat in "JANUS-DONE" "JANUS-BOOT-OK arch=$m"; do

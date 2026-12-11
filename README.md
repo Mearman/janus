@@ -89,6 +89,8 @@ All four have passed for riscv64 and armhf on Ubuntu and for i386 and loongarch6
 (`DISTRO=alpine KERNEL=linux-lts`); the other distro and architecture pairings have not been run.
 `scripts/e2e-all-arch.sh` builds one ISO with all six architectures from a single command and boots
 each architecture from it with its own firmware (`DISTRO=alpine KERNEL=linux-lts`; Alpine publishes all six).
+Alpine's armv7 kernel has no generic PCI host driver, so armhf is built into the Alpine ISO but cannot be
+booted under QEMU `virt` there; armhf is shown booting on Ubuntu, and that pairing is listed as unsupported on Alpine.
 A GUI test that drives a real build through `janus-helper` runs on request:
 `JANUS_REAL_HELPER=... JANUS_REAL_WORKDIR=... cargo test -p janus-gui -- --ignored real_helper`.
 
