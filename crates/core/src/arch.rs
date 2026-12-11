@@ -22,7 +22,7 @@ pub enum Arch {
 pub struct QemuInfo {
     pub binary: &'static str,
     pub machine: &'static str,
-    /// CPU model under emulation (`host` is used instead when KVM applies).
+    /// CPU model under emulation (`host` is used instead when KVM applies). arm64 uses a fixed core because Debian 12's 6.1 kernel hangs before its first message under `max`.
     pub cpu: &'static str,
     /// Attach the ISO through virtio-scsi (machines without an IDE controller).
     pub scsi_cdrom: bool,
@@ -127,7 +127,7 @@ pub const INFO: [ArchInfo; 6] = [
         qemu: QemuInfo {
             binary: "qemu-system-aarch64",
             machine: "virt",
-            cpu: "max",
+            cpu: "cortex-a72",
             scsi_cdrom: true,
             virtio_mmio: false,
             code: &["/usr/share/AAVMF/AAVMF_CODE.fd", "/usr/share/edk2/aarch64/QEMU_EFI-pflash.raw"],
