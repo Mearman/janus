@@ -15,7 +15,7 @@ with optional persistence that is shared across architectures.
 
 Any subset can share one medium (`--arch amd64,riscv64`). Which distro
 publishes which architecture differs: Ubuntu has no i386 or loongarch64 system,
-Debian bookworm has no riscv64, and Alpine's loongarch64 kernel is `linux-lts`.
+Debian bookworm has no riscv64, and Alpine's loongarch64 kernel is `linux-lts`. The two-architecture suite (`scripts/e2e.sh all`, amd64 and arm64) passes on Debian bookworm as well as Ubuntu and Alpine; arm64 is booted under a Cortex-A72 model because Debian 12's 6.1 kernel hangs under QEMU's `max` model.
 A build for an architecture the chosen distro does not publish fails before any
 work starts.
 
@@ -76,7 +76,7 @@ Also needed: `qemu-system-misc` (riscv64, loongarch64), `qemu-system-arm`, `qemu
 
 `cargo test` runs unit tests, including headless GPUI tests. `scripts/e2e.sh`
 builds media and boots them under QEMU on amd64 and arm64
-(`DISTRO=ubuntu|alpine scripts/e2e.sh all`; needs root and the tools `janus doctor` lists).
+(`DISTRO=ubuntu|debian|alpine scripts/e2e.sh all`; needs root and the tools `janus doctor` lists).
 `scripts/e2e-arch.sh <arch>` checks one added architecture alongside amd64:
 RAM-only boot, a `/home` file written on amd64 appearing on it, and its
 per-architecture overlay staying on its own volume
