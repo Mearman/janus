@@ -10,10 +10,7 @@ WORK=${WORK:-janus-work}
 DISTRO=${DISTRO:-alpine}
 KERNEL=${KERNEL:-linux-lts}
 TIMEOUT=${TIMEOUT:-1700}
-# Alpine's armv7 linux-lts is built without CONFIG_PCI_HOST_GENERIC, so QEMU's "virt" PCI bus
-# (and the virtio-scsi CD-ROM on it) is never probed: armhf builds on Alpine but cannot be
-# shown to boot there. It is included in the ISO and boots on Ubuntu (scripts/e2e-arch.sh).
-if [ "$DISTRO" = alpine ]; then NOBOOT=${NOBOOT:-armhf}; else NOBOOT=${NOBOOT:-}; fi
+NOBOOT=${NOBOOT:-}   # architectures to leave out of the boot loop
 ISO="$WORK/out/all-arch.iso"
 mkdir -p "$WORK/out"
 fail=0
