@@ -11,6 +11,7 @@ pub mod chroot;
 pub mod device;
 pub mod event;
 pub mod host;
+pub mod hybrid;
 pub mod layout;
 pub mod persist;
 pub mod qemu;
