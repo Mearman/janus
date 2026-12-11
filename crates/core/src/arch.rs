@@ -32,6 +32,9 @@ pub struct QemuInfo {
     pub vars: &'static [&'static str],
     /// Package that provides the firmware on Debian/Ubuntu hosts.
     pub firmware_package: &'static str,
+    /// Load the firmware with `-bios` (no pflash, no variable store) for
+    /// machines that cannot attach pflash drives.
+    pub firmware_as_bios: bool,
 }
 
 /// How to run foreign binaries of this architecture through qemu-user.
@@ -96,6 +99,7 @@ pub const INFO: [ArchInfo; 6] = [
             code: OVMF,
             vars: OVMF_VARS,
             firmware_package: "ovmf",
+            firmware_as_bios: false,
         },
         binfmt: BinfmtInfo { name: "qemu-x86_64", interpreter: "/usr/bin/qemu-x86_64-static", elf_class: 2, e_machine: [0x3e, 0x00] },
     },
@@ -120,6 +124,7 @@ pub const INFO: [ArchInfo; 6] = [
             code: &["/usr/share/AAVMF/AAVMF_CODE.fd", "/usr/share/edk2/aarch64/QEMU_EFI-pflash.raw"],
             vars: &["/usr/share/AAVMF/AAVMF_VARS.fd", "/usr/share/edk2/aarch64/vars-template-pflash.raw"],
             firmware_package: "qemu-efi-aarch64",
+            firmware_as_bios: false,
         },
         binfmt: BinfmtInfo { name: "qemu-aarch64", interpreter: "/usr/bin/qemu-aarch64-static", elf_class: 2, e_machine: [0xb7, 0x00] },
     },
@@ -144,6 +149,7 @@ pub const INFO: [ArchInfo; 6] = [
             code: &["/usr/share/AAVMF/AAVMF32_CODE.fd", "/usr/share/edk2/arm/QEMU_EFI-pflash.raw"],
             vars: &["/usr/share/AAVMF/AAVMF32_VARS.fd", "/usr/share/edk2/arm/vars-template-pflash.raw"],
             firmware_package: "qemu-efi-arm",
+            firmware_as_bios: false,
         },
         binfmt: BinfmtInfo { name: "qemu-arm", interpreter: "/usr/bin/qemu-arm-static", elf_class: 1, e_machine: [0x28, 0x00] },
     },
@@ -168,6 +174,7 @@ pub const INFO: [ArchInfo; 6] = [
             code: &["/usr/share/OVMF/OVMF32_CODE_4M.fd", "/usr/share/OVMF/OVMF32_CODE_4M.secboot.fd"],
             vars: &["/usr/share/OVMF/OVMF32_VARS_4M.fd"],
             firmware_package: "ovmf-ia32",
+            firmware_as_bios: false,
         },
         binfmt: BinfmtInfo { name: "qemu-i386", interpreter: "/usr/bin/qemu-i386-static", elf_class: 1, e_machine: [0x03, 0x00] },
     },
@@ -193,6 +200,7 @@ pub const INFO: [ArchInfo; 6] = [
             code: &["/usr/share/qemu-efi-riscv64/RISCV_VIRT_CODE.fd", "/usr/share/edk2/riscv/RISCV_VIRT_CODE.fd"],
             vars: &["/usr/share/qemu-efi-riscv64/RISCV_VIRT_VARS.fd", "/usr/share/edk2/riscv/RISCV_VIRT_VARS.fd"],
             firmware_package: "qemu-efi-riscv64",
+            firmware_as_bios: false,
         },
         binfmt: BinfmtInfo { name: "qemu-riscv64", interpreter: "/usr/bin/qemu-riscv64-static", elf_class: 2, e_machine: [0xf3, 0x00] },
     },
@@ -215,8 +223,9 @@ pub const INFO: [ArchInfo; 6] = [
             cpu: "la464",
             scsi_cdrom: true,
             code: &["/usr/share/qemu-efi-loongarch64/QEMU_EFI.fd", "/usr/share/edk2/loongarch64/QEMU_EFI-pflash.raw"],
-            vars: &["/usr/share/qemu-efi-loongarch64/QEMU_VARS.fd", "/usr/share/edk2/loongarch64/vars-template-pflash.raw"],
+            vars: &[],
             firmware_package: "qemu-efi-loongarch64",
+            firmware_as_bios: true,
         },
         binfmt: BinfmtInfo { name: "qemu-loongarch64", interpreter: "/usr/bin/qemu-loongarch64-static", elf_class: 2, e_machine: [0x02, 0x01] },
     },

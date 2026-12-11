@@ -42,11 +42,14 @@ fn first_existing(paths: &[&str]) -> Option<PathBuf> {
     paths.iter().map(PathBuf::from).find(|p| p.exists())
 }
 
-/// (code, vars-template) firmware images for `arch`.
-pub fn firmware(arch: Arch) -> Result<(PathBuf, PathBuf)> {
+/// (code, vars-template) firmware images for `arch`. The variable store is
+/// absent for machines that load the firmware with `-bios`.
+pub fn firmware(arch: Arch) -> Result<(PathBuf, Option<PathBuf>)> {
     let q = &arch.info().qemu;
-    match (first_existing(q.code), first_existing(q.vars)) {
-        (Some(c), Some(v)) => Ok((c, v)),
+    let code = first_existing(q.code);
+    let vars = first_existing(q.vars);
+    match (code, vars) {
+        (Some(c), v) if q.firmware_as_bios || v.is_some() => Ok((c, v)),
         _ => bail!("UEFI firmware for {arch} not found (install {})", q.firmware_package),
     }
 }
@@ -55,8 +58,6 @@ pub fn firmware(arch: Arch) -> Result<(PathBuf, PathBuf)> {
 pub fn command(t: &BootTest) -> Result<Command> {
     let (code, vars_tpl) = firmware(t.arch)?;
     std::fs::create_dir_all(&t.workdir)?;
-    let vars = t.workdir.join(format!("vars-{}.fd", t.arch.deb()));
-    std::fs::copy(&vars_tpl, &vars)?;
 
     let q = &t.arch.info().qemu;
     let host_native = crate::host::host_arch() == Some(t.arch) && Path::new("/dev/kvm").exists();
@@ -68,8 +69,14 @@ pub fn command(t: &BootTest) -> Result<Command> {
         c.args(["-accel", "tcg", "-cpu", q.cpu]);
     }
     c.args(["-m", &t.memory_mib.to_string(), "-smp", "2", "-nographic", "-no-reboot"]);
-    c.arg("-drive").arg(format!("if=pflash,format=raw,readonly=on,file={}", code.display()));
-    c.arg("-drive").arg(format!("if=pflash,format=raw,file={}", vars.display()));
+    if q.firmware_as_bios {
+        c.arg("-bios").arg(&code);
+    } else {
+        let vars = t.workdir.join(format!("vars-{}.fd", t.arch.deb()));
+        std::fs::copy(vars_tpl.as_ref().expect("checked by firmware()"), &vars)?;
+        c.arg("-drive").arg(format!("if=pflash,format=raw,readonly=on,file={}", code.display()));
+        c.arg("-drive").arg(format!("if=pflash,format=raw,file={}", vars.display()));
+    }
 
     if let Some(iso) = &t.cdrom {
         if q.scsi_cdrom {
