@@ -12,7 +12,13 @@ ARCH=${1:?usage: $0 <arch>}
 JANUS=${JANUS:-target/release/janus}
 WORK=${WORK:-janus-work}
 DISTRO=${DISTRO:-ubuntu}
-if [ "$DISTRO" = alpine ]; then KERNEL=${KERNEL:-linux-virt}; else KERNEL=${KERNEL:-linux-image-virtual}; fi
+# Debian names its kernel package per architecture, so the adapter's own choice is used unless KERNEL is set.
+case "$DISTRO" in
+  alpine) KERNEL=${KERNEL:-linux-virt} ;;
+  debian) KERNEL=${KERNEL:-} ;;
+  *) KERNEL=${KERNEL:-linux-image-virtual} ;;
+esac
+KERNEL_ARGS=(${KERNEL:+--kernel-package "$KERNEL"})
 TIMEOUT=${TIMEOUT:-1700}
 SCEN=${2:-all}
 mkdir -p "$WORK/out"
@@ -34,7 +40,7 @@ part_cat() { # img n path
   tmp=$(mktemp); dd if="$img" of="$tmp" bs=512 skip="$st" count="$sz" status=none
   debugfs -R "cat $path" "$tmp" 2>/dev/null; rm -f "$tmp"
 }
-BUILD=("$JANUS" build --distro "$DISTRO" --arch "amd64,$ARCH" --kernel-package "$KERNEL" --selftest --workdir "$WORK")
+BUILD=("$JANUS" build --distro "$DISTRO" --arch "amd64,$ARCH" "${KERNEL_ARGS[@]}" --selftest --workdir "$WORK")
 
 scenario_installed() {
   echo "== $ARCH: installed — a writable root per architecture on one disk image"
@@ -91,7 +97,7 @@ scenario_packages() {
   local list="$WORK/$ARCH-packages.list" out="$WORK/$ARCH-packages.out"
   # htop exists everywhere; libc6-i386 only on amd64 (Debian family); the last never exists.
   printf 'htop\nlibc6-i386\nno-such-package-xyz\n' > "$list"
-  "$JANUS" build --distro "$DISTRO" --arch "amd64,$ARCH" --kernel-package "$KERNEL" --workdir "$WORK" \
+  "$JANUS" build --distro "$DISTRO" --arch "amd64,$ARCH" "${KERNEL_ARGS[@]}" --workdir "$WORK" \
     --packages-file "$list" --iso "$WORK/out/$ARCH-pkgs.iso" -v > "$out" 2>&1 || true
   check "no-such-package-xyz skipped on $ARCH" "$out" "no-such-package-xyz.*$ARCH\|$ARCH.*no-such-package-xyz"
   # A cached amd64 system was prepared with this same list (it is part of the cache key),
