@@ -9,8 +9,11 @@ pub mod arch;
 pub mod chroot;
 pub mod event;
 pub mod host;
+pub mod layout;
+pub mod persist;
 pub mod runner;
 pub mod spec;
+pub mod target;
 
 pub use arch::Arch;
 pub use spec::{BuildSpec, Output, Persistence};
