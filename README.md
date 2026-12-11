@@ -91,6 +91,10 @@ All four have passed for riscv64 and armhf on Ubuntu and for i386 and loongarch6
 each architecture from it with its own firmware (`DISTRO=alpine KERNEL=linux-lts`; Alpine publishes all six). All six boot from one ISO.
 armhf's QEMU devices sit on virtio-mmio (Alpine's armv7 kernel has no generic PCI host driver); armhf passes
 `scripts/e2e-arch.sh` on both Ubuntu and Alpine.
+Building `janus-gui` needs the X11/Wayland development libraries (on Debian and Ubuntu: `libxkbcommon-dev
+libxkbcommon-x11-dev libxcb1-dev libwayland-dev libfontconfig-dev`). It was rendered under Xvfb with the
+llvmpipe software Vulkan driver and checked by eye: as a normal user it shows the distribution (ubuntu, debian,
+alpine), the six architectures, output type and persistence; as root it refuses and disables Build.
 A GUI test that drives a real build through `janus-helper` runs on request:
 `JANUS_REAL_HELPER=... JANUS_REAL_WORKDIR=... cargo test -p janus-gui -- --ignored real_helper`.
 
