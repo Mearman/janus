@@ -81,6 +81,11 @@ builds media and boots them under QEMU on amd64 and arm64
 RAM-only boot, a `/home` file written on amd64 appearing on it, and its
 per-architecture overlay staying on its own volume
 (`DISTRO=alpine KERNEL=linux-lts scripts/e2e-arch.sh loongarch64`).
+`scripts/e2e-arch-media.sh <arch> [packages|hybrid|device|installed|all]` checks the
+output types for an added architecture: `packages.list` skipping unavailable
+packages, a hybrid ISO gaining a data partition, a loop block device (refused
+without `--yes-erase`) and an installed image with a root per architecture.
+It has so far been run in full only for riscv64 on Ubuntu.
 A GUI test that drives a real build through `janus-helper` runs on request:
 `JANUS_REAL_HELPER=... JANUS_REAL_WORKDIR=... cargo test -p janus-gui -- --ignored real_helper`.
 
