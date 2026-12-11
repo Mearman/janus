@@ -18,6 +18,8 @@ pub struct BootTest {
     pub cdrom: Option<PathBuf>,
     /// Raw disks, in boot order (first is the primary boot disk).
     pub disks: Vec<PathBuf>,
+    /// Logical and physical block size, in bytes, the raw disks present to the guest (512 or 4096).
+    pub sector_size: u32,
     /// Every string must appear on the serial console.
     pub expect: Vec<String>,
     pub timeout: Duration,
@@ -52,6 +54,13 @@ pub fn firmware(arch: Arch) -> Result<(PathBuf, Option<PathBuf>)> {
         (Some(c), v) if q.firmware_as_bios || v.is_some() => Ok((c, v)),
         _ => bail!("UEFI firmware for {arch} not found (install {})", q.firmware_package),
     }
+}
+
+/// The `-device` argument attaching raw disk `i`, presenting `sector_size`-byte blocks to the guest.
+fn disk_device(vt: &str, i: usize, boot: &str, sector_size: u32) -> String {
+    format!(
+        "virtio-blk-{vt},drive=d{i}{boot},logical_block_size={sector_size},physical_block_size={sector_size}"
+    )
 }
 
 /// The qemu command line for a test, without spawning it.
@@ -91,7 +100,7 @@ pub fn command(t: &BootTest) -> Result<Command> {
     for (i, d) in t.disks.iter().enumerate() {
         c.arg("-drive").arg(format!("if=none,id=d{i},format=raw,file={}", d.display()));
         let boot = if t.cdrom.is_none() && i == 0 { ",bootindex=1" } else { "" };
-        c.arg("-device").arg(format!("virtio-blk-{vt},drive=d{i}{boot}"));
+        c.arg("-device").arg(disk_device(vt, i, boot, t.sector_size));
     }
     c.args(["-device", &format!("virtio-rng-{vt}")]);
     if q.scsi_cdrom {
@@ -174,4 +183,19 @@ pub fn boot(rep: &dyn Reporter, t: &BootTest) -> Result<BootResult> {
     }
     let log = log.lock().unwrap().clone();
     Ok(BootResult { log, missing })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn disks_present_the_requested_block_size() {
+        for ss in [512u32, 4096] {
+            let dev = disk_device("pci", 0, ",bootindex=1", ss);
+            assert!(dev.contains(&format!("logical_block_size={ss},")), "{dev}");
+            assert!(dev.ends_with(&format!("physical_block_size={ss}")), "{dev}");
+            assert!(dev.starts_with("virtio-blk-pci,drive=d0,bootindex=1"), "{dev}");
+        }
+    }
 }

@@ -91,6 +91,14 @@ struct BuildArgs {
     pkexec: bool,
 }
 
+fn parse_sector_size(s: &str) -> Result<u32, String> {
+    match s {
+        "512" => Ok(512),
+        "4096" => Ok(4096),
+        _ => Err("expected 512 or 4096".into()),
+    }
+}
+
 #[derive(Args)]
 struct TestBootArgs {
     #[arg(long)]
@@ -100,6 +108,9 @@ struct TestBootArgs {
     /// Extra raw disk (e.g. a persistence volume); repeatable.
     #[arg(long = "disk")]
     disks: Vec<PathBuf>,
+    /// Block size the raw disks present to the guest, to emulate a 4096-byte-sector (4Kn) drive.
+    #[arg(long, default_value_t = 512, value_parser = parse_sector_size)]
+    sector_size: u32,
     /// String that must appear on the serial console; repeatable.
     #[arg(long = "expect", default_value = "JANUS-DONE")]
     expect: Vec<String>,
@@ -305,6 +316,7 @@ fn test_boot(verbose: bool, a: TestBootArgs) -> Result<()> {
         arch: a.arch,
         cdrom: a.iso,
         disks: a.disks,
+        sector_size: a.sector_size,
         expect: a.expect.clone(),
         timeout: Duration::from_secs(a.timeout),
         memory_mib: a.memory,
