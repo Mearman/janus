@@ -1,0 +1,21 @@
+[package]
+name = "march-gui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "march-gui"
+path = "src/main.rs"
+
+[dependencies]
+march-core = { path = "../core" }
+# GPUI's API is not stable between releases: pin the exact version and keep
+# every use of it inside this crate.
+gpui = "=0.3.0"
+gpui_platform = "=0.3.0"
+anyhow.workspace = true
+env_logger = "0.11"
+
+[dev-dependencies]
+gpui = { version = "=0.3.0", features = ["test-support"] }
