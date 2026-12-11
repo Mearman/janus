@@ -316,7 +316,7 @@ impl Render for JanusApp {
         let can_start = problems.is_empty() && !running && !self.root_blocked;
 
         // Distribution + architectures.
-        let distros = ["ubuntu", "debian"].map(|d| {
+        let distros: Vec<_> = janus_core::adapters::ids().iter().copied().map(|d| {
             let sel = self.form.distro == d;
             chip_style(sel, !running)(div().id(SharedString::from(format!("distro-{d}"))))
                 .child(d)
@@ -326,7 +326,7 @@ impl Render for JanusApp {
                         cx.notify();
                     }
                 }))
-        });
+        }).collect();
         let archs = div().flex().flex_wrap().gap_2().children(Arch::ALL.map(|arch| {
             chip_style(self.form.has_arch(arch), !running)(div().id(SharedString::from(format!("arch-{arch}"))))
                 .child(format!("{arch} ({})", arch.machine()))
