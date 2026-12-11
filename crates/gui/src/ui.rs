@@ -816,7 +816,10 @@ echo '{"msg":"finished","output":"/home/me/janus.iso","error":null}'"#,
         };
         eprintln!("stages seen: {stages:?}");
         assert_eq!(result, Ok(iso.to_string_lossy().into_owned()));
-        assert!(stages.len() >= 3, "expected several live stages, saw {stages:?}");
+        // A cached build can pass the first stage between two polls, so require
+        // the stages that always take time rather than a fixed count.
+        assert!(stages.iter().any(|s| s.starts_with("Preparing amd64")), "saw {stages:?}");
+        assert!(stages.iter().any(|s| s == "Writing output"), "saw {stages:?}");
         assert!(saw_log_before_finish, "no log lines arrived while the build was running");
         assert!(std::fs::metadata(&iso).unwrap().len() > 1_000_000, "ISO missing or tiny");
         let _ = std::fs::remove_dir_all(out);
