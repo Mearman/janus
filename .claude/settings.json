@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/readme-check.sh",
+            "timeout": 30,
+            "statusMessage": "Checking README is up to date..."
+          }
+        ]
+      }
+    ]
+  }
+}
