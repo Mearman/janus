@@ -2602,6 +2602,46 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
+name = "janus"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "janus-core",
+ "serde_json",
+]
+
+[[package]]
+name = "janus-core"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "janus-gui"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "env_logger",
+ "gpui",
+ "gpui_platform",
+ "janus-core",
+]
+
+[[package]]
+name = "janus-helper"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "janus-core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "jiff"
 version = "0.2.46"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2940,46 +2980,6 @@ name = "macro_rules_attribute-proc_macro"
 version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fc04a4c58212d57930a24bf47d3fa87485264a3a054e9c10e042eb373573ad3c"
-
-[[package]]
-name = "march"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "clap",
- "march-core",
- "serde_json",
-]
-
-[[package]]
-name = "march-core"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "march-gui"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "env_logger",
- "gpui",
- "gpui_platform",
- "march-core",
-]
-
-[[package]]
-name = "march-helper"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "march-core",
- "serde",
- "serde_json",
-]
 
 [[package]]
 name = "maybe-rayon"

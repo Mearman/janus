@@ -23,7 +23,7 @@ pub fn embedded_cfg(volume_label: &str) -> String {
          insmod ext2\n\
          search --no-floppy --label {volume_label} --set=medium\n\
          if [ -z \"$medium\" ]; then\n\
-         \x20 echo \"march: boot medium with label {volume_label} not found\"\n\
+         \x20 echo \"janus: boot medium with label {volume_label} not found\"\n\
          \x20 sleep 10\n\
          else\n\
          \x20 set root=$medium\n\
@@ -100,9 +100,9 @@ mod tests {
 
     #[test]
     fn embedded_config_is_robust() {
-        let c = embedded_cfg("MARCH_LIVE");
+        let c = embedded_cfg("JANUS_LIVE");
         assert!(!c.contains("prefix"), "overriding prefix hides the built-in modules");
-        assert!(c.contains("--label MARCH_LIVE"));
+        assert!(c.contains("--label JANUS_LIVE"));
         for m in ["ext2", "iso9660", "fat", "part_gpt"] {
             assert!(c.contains(&format!("insmod {m}")), "missing insmod {m}");
         }

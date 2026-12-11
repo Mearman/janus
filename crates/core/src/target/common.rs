@@ -111,7 +111,7 @@ pub fn make_esp_image(ctx: &Ctx, path: &Path, size_mib: u64, loaders: &[PathBuf]
     drop(f);
     ctx.runner.run(
         ctx.rep,
-        &Cmd::new("mkfs.vfat").args(["-F", "32", "-s", "1", "-n", "MARCH_ESP"]).path(path),
+        &Cmd::new("mkfs.vfat").args(["-F", "32", "-s", "1", "-n", "JANUS_ESP"]).path(path),
     )?;
     ctx.runner.run(ctx.rep, &Cmd::new("mmd").arg("-i").path(path).args(["::/EFI", "::/EFI/BOOT"]))?;
     for l in loaders {

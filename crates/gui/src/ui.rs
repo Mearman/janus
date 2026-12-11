@@ -6,9 +6,9 @@ use gpui::{
     div, prelude::*, px, rgb, App, ClipboardItem, Context, Entity, FocusHandle, KeyDownEvent,
     SharedString, Window,
 };
-use march_core::device::{self, BlockDevice};
-use march_core::event::{Event, NullReporter};
-use march_core::runner::LocalRunner;
+use janus_core::device::{self, BlockDevice};
+use janus_core::event::{Event, NullReporter};
+use janus_core::runner::LocalRunner;
 use std::collections::VecDeque;
 
 // One palette, used everywhere. Text on BG and SURFACE is at least 7:1.
@@ -119,7 +119,7 @@ struct Progress {
     result: Option<Result<String, String>>,
 }
 
-pub struct MarchApp {
+pub struct JanusApp {
     form: Form,
     output_path: Entity<TextField>,
     image_size: Entity<TextField>,
@@ -136,7 +136,7 @@ pub struct MarchApp {
     helper_override: Option<Vec<String>>,
 }
 
-impl MarchApp {
+impl JanusApp {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let home = std::env::var("HOME").unwrap_or_else(|_| "/home/user".into());
         let form = Form::new(&home);
@@ -307,7 +307,7 @@ fn chip_style(selected: bool, enabled: bool) -> impl Fn(gpui::Stateful<gpui::Div
     }
 }
 
-impl Render for MarchApp {
+impl Render for JanusApp {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync(cx);
         let running = self.running();
@@ -505,7 +505,7 @@ impl Render for MarchApp {
         let mut action = div().flex().flex_col().gap_2();
         if self.root_blocked {
             action = action.child(div().text_color(rgb(DANGER)).child(
-                "march-gui is running as root. Start it as a normal user; it asks for permission only when it needs to.",
+                "janus-gui is running as root. Start it as a normal user; it asks for permission only when it needs to.",
             ));
         }
         if !can_start && !running {
@@ -606,7 +606,7 @@ impl Render for MarchApp {
                     .flex()
                     .items_baseline()
                     .gap_3()
-                    .child(div().text_xl().child("march"))
+                    .child(div().text_xl().child("janus"))
                     .child(div().text_color(rgb(MUTED)).child("bootable Linux for several CPU architectures")),
             )
             .child(
@@ -625,13 +625,13 @@ impl Render for MarchApp {
 mod tests {
     use super::*;
     use gpui::TestAppContext;
-    use march_core::device::{BlockDevice, Partition};
+    use janus_core::device::{BlockDevice, Partition};
     use std::os::unix::fs::PermissionsExt;
     use std::time::{Duration, Instant};
 
-    /// A stand-in for march-helper: reads the request, then plays back `body`.
+    /// A stand-in for janus-helper: reads the request, then plays back `body`.
     fn fake_helper(name: &str, body: &str) -> std::path::PathBuf {
-        let p = std::env::temp_dir().join(format!("march-fake-helper-{name}-{}", std::process::id()));
+        let p = std::env::temp_dir().join(format!("janus-fake-helper-{name}-{}", std::process::id()));
         std::fs::write(&p, format!("#!/bin/sh\nread request\n{body}\n")).unwrap();
         std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
         p
@@ -654,18 +654,18 @@ mod tests {
         }
     }
 
-    fn open(cx: &mut TestAppContext) -> gpui::WindowHandle<MarchApp> {
+    fn open(cx: &mut TestAppContext) -> gpui::WindowHandle<JanusApp> {
         // Tests may run as root in CI containers; the real guard is tested in `job`.
-        std::env::set_var("MARCH_ALLOW_ROOT", "1");
-        cx.add_window(|_, cx| MarchApp::new(cx))
+        std::env::set_var("JANUS_ALLOW_ROOT", "1");
+        cx.add_window(|_, cx| JanusApp::new(cx))
     }
 
-    fn use_helper(cx: &mut TestAppContext, w: gpui::WindowHandle<MarchApp>, path: &std::path::Path) {
+    fn use_helper(cx: &mut TestAppContext, w: gpui::WindowHandle<JanusApp>, path: &std::path::Path) {
         let cmd = vec![path.to_string_lossy().into_owned()];
         w.update(cx, |app, _, _| app.helper_override = Some(cmd)).unwrap();
     }
 
-    fn wait_for_result(cx: &mut TestAppContext, w: gpui::WindowHandle<MarchApp>) -> Result<String, String> {
+    fn wait_for_result(cx: &mut TestAppContext, w: gpui::WindowHandle<JanusApp>) -> Result<String, String> {
         let deadline = Instant::now() + Duration::from_secs(15);
         loop {
             let r = w
@@ -726,17 +726,17 @@ mod tests {
             r#"echo '{"msg":"event","event":{"kind":"stage","index":2,"total":4,"name":"Preparing arm64 system"}}'
 echo '{"msg":"event","event":{"kind":"warning","message":"package x is not available for arm64; skipped"}}'
 echo '{"msg":"event","event":{"kind":"log","line":"hello from the helper"}}'
-echo '{"msg":"finished","output":"/home/me/march.iso","error":null}'"#,
+echo '{"msg":"finished","output":"/home/me/janus.iso","error":null}'"#,
         );
         let w = open(cx);
         use_helper(cx, w, &helper);
         w.update(cx, |app, _, cx| {
-            app.output_path.update(cx, |f, _| f.text = "/home/me/march.iso".into());
+            app.output_path.update(cx, |f, _| f.text = "/home/me/janus.iso".into());
             app.start(cx);
             assert!(app.running());
         })
         .unwrap();
-        assert_eq!(wait_for_result(cx, w), Ok("/home/me/march.iso".into()));
+        assert_eq!(wait_for_result(cx, w), Ok("/home/me/janus.iso".into()));
         w.update(cx, |app, _, _| {
             let p = app.progress.as_ref().unwrap();
             assert_eq!((p.index, p.total), (2, 4));
@@ -758,7 +758,7 @@ echo '{"msg":"finished","output":"/home/me/march.iso","error":null}'"#,
         let w = open(cx);
         use_helper(cx, w, &helper);
         w.update(cx, |app, _, cx| {
-            app.output_path.update(cx, |f, _| f.text = "/home/me/march.iso".into());
+            app.output_path.update(cx, |f, _| f.text = "/home/me/janus.iso".into());
             app.start(cx);
         })
         .unwrap();

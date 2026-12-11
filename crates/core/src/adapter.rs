@@ -43,7 +43,7 @@ pub struct SyncReport {
 }
 
 /// Label of the partition holding `/home` in installed mode.
-pub const HOME_LABEL: &str = "march-home";
+pub const HOME_LABEL: &str = "janus-home";
 
 /// Label of the root partition of `arch` in installed mode.
 pub fn root_label(arch: Arch) -> String {

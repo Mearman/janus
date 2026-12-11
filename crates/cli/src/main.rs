@@ -1,10 +1,10 @@
 use anyhow::{bail, Context, Result};
 use clap::{Args, Parser, Subcommand};
-use march_core::adapter::{self, Ctx};
-use march_core::event::{Event, Reporter};
-use march_core::qemu::{self, BootTest};
-use march_core::runner::LocalRunner;
-use march_core::{host, persist, Arch, BuildSpec, Output, Persistence};
+use janus_core::adapter::{self, Ctx};
+use janus_core::event::{Event, Reporter};
+use janus_core::qemu::{self, BootTest};
+use janus_core::runner::LocalRunner;
+use janus_core::{host, persist, Arch, BuildSpec, Output, Persistence};
 use std::fs::File;
 use std::io::Write;
 use std::path::PathBuf;
@@ -12,7 +12,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 #[derive(Parser)]
-#[command(name = "march", version, about = "Build multi-architecture bootable Linux media")]
+#[command(name = "janus", version, about = "Build multi-architecture bootable Linux media")]
 struct Cli {
     /// Print every command and its output (always written to the log file).
     #[arg(short, long, global = true)]
@@ -72,7 +72,7 @@ struct BuildArgs {
     /// File with one package name per line.
     #[arg(long)]
     packages_file: Option<PathBuf>,
-    #[arg(long, default_value = "./march-work")]
+    #[arg(long, default_value = "./janus-work")]
     workdir: PathBuf,
     #[arg(long)]
     kernel_package: Option<String>,
@@ -81,7 +81,7 @@ struct BuildArgs {
     /// Add boot-time self-test markers (for automated testing).
     #[arg(long)]
     selftest: bool,
-    #[arg(long, default_value = "MARCH_LIVE")]
+    #[arg(long, default_value = "JANUS_LIVE")]
     label: String,
     /// Run the privileged build through this helper binary instead of in-process.
     #[arg(long, value_name = "PATH")]
@@ -101,13 +101,13 @@ struct TestBootArgs {
     #[arg(long = "disk")]
     disks: Vec<PathBuf>,
     /// String that must appear on the serial console; repeatable.
-    #[arg(long = "expect", default_value = "MARCH-DONE")]
+    #[arg(long = "expect", default_value = "JANUS-DONE")]
     expect: Vec<String>,
     #[arg(long, default_value_t = 900)]
     timeout: u64,
     #[arg(long, default_value_t = 2048)]
     memory: u32,
-    #[arg(long, default_value = "./march-work/qemu")]
+    #[arg(long, default_value = "./janus-work/qemu")]
     workdir: PathBuf,
     /// Write the full console log here.
     #[arg(long)]
@@ -148,7 +148,7 @@ struct PersistAddArgs {
     /// Required for block devices: repeat the device path.
     #[arg(long, value_name = "DEVICE")]
     yes_modify: Option<PathBuf>,
-    #[arg(long, default_value = "./march-work")]
+    #[arg(long, default_value = "./janus-work")]
     workdir: PathBuf,
 }
 
@@ -186,8 +186,8 @@ fn run() -> Result<()> {
     let cli = Cli::parse();
     match cli.cmd {
         Cmd::Adapters => {
-            for id in march_core::adapters::ids() {
-                let a = march_core::adapters::get(id)?;
+            for id in janus_core::adapters::ids() {
+                let a = janus_core::adapters::get(id)?;
                 println!("{id}\t(default suite: {})", a.default_suite());
             }
             Ok(())
@@ -221,8 +221,8 @@ fn doctor() -> Result<()> {
         println!("{} {t}", if ok { "ok     " } else { "MISSING" });
         bad |= !ok;
     }
-    for id in march_core::adapters::ids() {
-        let a = march_core::adapters::get(id)?;
+    for id in janus_core::adapters::ids() {
+        let a = janus_core::adapters::get(id)?;
         for t in a.required_tools() {
             let ok = host::which(t);
             println!("{} {t}  (for {id})", if ok { "ok     " } else { "MISSING" });
@@ -286,16 +286,16 @@ fn build(verbose: bool, a: BuildArgs) -> Result<()> {
         }
         cmd.push(helper.to_string_lossy().into_owned());
         let rep = reporter(verbose, None)?;
-        march_core::protocol::run_via_helper(
+        janus_core::protocol::run_via_helper(
             &cmd,
-            &march_core::protocol::Request::Build { spec },
+            &janus_core::protocol::Request::Build { spec },
             &rep,
             None,
         )?;
         return Ok(());
     }
     let rep = reporter(verbose, Some(a.workdir.join("build.log.jsonl")))?;
-    march_core::build::build(&LocalRunner::default(), &rep, &spec)?;
+    janus_core::build::build(&LocalRunner::default(), &rep, &spec)?;
     Ok(())
 }
 
@@ -315,7 +315,7 @@ fn test_boot(verbose: bool, a: TestBootArgs) -> Result<()> {
         std::fs::write(p, &res.log)?;
     }
     // Print the interesting markers either way.
-    for line in res.log.lines().filter(|l| l.contains("MARCH-")) {
+    for line in res.log.lines().filter(|l| l.contains("JANUS-")) {
         println!("{}", line.trim());
     }
     if res.ok() {
@@ -363,7 +363,7 @@ fn persist_add(verbose: bool, a: PersistAddArgs) -> Result<()> {
     spec.confirmed_device = a.yes_modify;
     let adapter = adapter::get(&a.distro)?;
     let ctx = Ctx { runner: &LocalRunner::default(), rep: &rep, spec: &spec };
-    let names = march_core::hybrid::add_persistence(&ctx, adapter.as_ref(), &a.target, a.grow_to_mib)?;
+    let names = janus_core::hybrid::add_persistence(&ctx, adapter.as_ref(), &a.target, a.grow_to_mib)?;
     println!("added partitions: {}", names.join(", "));
     Ok(())
 }

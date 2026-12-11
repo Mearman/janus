@@ -218,7 +218,7 @@ mod tests {
 
     #[test]
     fn regular_files_need_no_confirmation_but_report_size() {
-        let tmp = std::env::temp_dir().join("march-confirm-test.img");
+        let tmp = std::env::temp_dir().join("janus-confirm-test.img");
         std::fs::write(&tmp, vec![0u8; 1024]).unwrap();
         assert_eq!(check_writable(&tmp, None).unwrap(), 1024);
         assert!(!is_block_device(&tmp));

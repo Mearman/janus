@@ -2,7 +2,7 @@
 //!
 //! ```text
 //!   1  ESP            FAT32  BOOTX64.EFI + BOOTAA64.EFI
-//!   2  MARCH_LIVE     ext4   GRUB config, per-architecture kernel/initrd/squashfs
+//!   2  JANUS_LIVE     ext4   GRUB config, per-architecture kernel/initrd/squashfs
 //!   3  persistence    ext4   shared across architectures (if enabled)
 //!   4+ persist-<arch> ext4   per-architecture system overlay (full mode)
 //! ```

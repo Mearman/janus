@@ -162,7 +162,7 @@ impl OsAdapter for Alpine {
     }
 
     fn configure_live(&self, ctx: &Ctx, arch: Arch, rootfs: &Path) -> Result<()> {
-        fs::write(rootfs.join("etc/hostname"), "march\n")?;
+        fs::write(rootfs.join("etc/hostname"), "janus\n")?;
         fs::write(
             rootfs.join("etc/network/interfaces"),
             "auto lo\niface lo inet loopback\n\nauto eth0\niface eth0 inet dhcp\n",
@@ -175,7 +175,7 @@ impl OsAdapter for Alpine {
             fs::write(rootfs.join("etc/inittab"), format!("{}\n{line}\n", inittab.trim_end()))?;
         }
 
-        let init_dir = rootfs.join("usr/share/march");
+        let init_dir = rootfs.join("usr/share/janus");
         fs::create_dir_all(&init_dir)?;
         fs::write(init_dir.join("init"), INIT_SCRIPT)?;
         set_mode(&init_dir.join("init"), 0o755)?;
@@ -206,8 +206,8 @@ impl OsAdapter for Alpine {
         if ctx.spec.selftest {
             let dir = rootfs.join("etc/local.d");
             fs::create_dir_all(&dir)?;
-            fs::write(dir.join("march-selftest.start"), SELFTEST)?;
-            set_mode(&dir.join("march-selftest.start"), 0o755)?;
+            fs::write(dir.join("janus-selftest.start"), SELFTEST)?;
+            set_mode(&dir.join("janus-selftest.start"), 0o755)?;
             let _ = ch.run("rc-update", &["add", "local", "default"]);
         }
         Ok(())
@@ -262,18 +262,18 @@ impl OsAdapter for Alpine {
                 "mkinitfs",
                 &[
                     "-i",
-                    "/usr/share/march/init",
+                    "/usr/share/janus/init",
                     "-F",
                     INITRAMFS_FEATURES,
                     "-o",
-                    "/boot/initramfs-march",
+                    "/boot/initramfs-janus",
                     version,
                 ],
             )?;
         }
         let boot = rootfs.join("boot");
         let kernel_src = first_with_prefix(&boot, "vmlinuz-")?;
-        let initrd_src = boot.join("initramfs-march");
+        let initrd_src = boot.join("initramfs-janus");
         if !initrd_src.exists() {
             bail!("mkinitfs did not produce {}", initrd_src.display());
         }
@@ -291,13 +291,13 @@ impl OsAdapter for Alpine {
 
     fn live_cmdline(&self, arch: Arch, media_dir: &str, persistence: Persistence) -> String {
         let mut c = format!(
-            "march.media=/{media_dir} console=tty0 console={}",
+            "janus.media=/{media_dir} console=tty0 console={}",
             arch.serial_console()
         );
         match persistence {
-            Persistence::DataOnly => c.push_str(&format!(" march.persist={SHARED_LABEL}")),
+            Persistence::DataOnly => c.push_str(&format!(" janus.persist={SHARED_LABEL}")),
             Persistence::Full => {
-                c.push_str(&format!(" march.persist={SHARED_LABEL},persist-{}", arch.deb()))
+                c.push_str(&format!(" janus.persist={SHARED_LABEL},persist-{}", arch.deb()))
             }
             Persistence::None | Persistence::Installed => {}
         }
@@ -348,8 +348,8 @@ fn set_mode(p: &Path, mode: u32) -> Result<()> {
 
 /// Prints the same markers as the Debian self-test, using only busybox tools.
 const SELFTEST: &str = r#"#!/bin/sh
-f=/home/user/march-test.txt
-g=/etc/march-sysfile
+f=/home/user/janus-test.txt
+g=/etc/janus-sysfile
 arch=$(uname -m)
 mnt() { awk -v m="$1" '$2==m {print $1" "$3}' /proc/mounts | tail -n1; }
 if [ ! -e "$f" ]; then
@@ -358,13 +358,13 @@ fi
 [ -e "$g" ] || echo "sys-written-on-$arch" > "$g" 2>/dev/null
 sync
 {
-    echo "MARCH-BOOT-OK arch=$arch"
-    echo "MARCH-HOME-SOURCE: $(mnt /home)"
-    echo "MARCH-HOME-FILE: $(cat "$f" 2>/dev/null)"
-    echo "MARCH-SYS-FILE: $(cat "$g" 2>/dev/null)"
-    echo "MARCH-ROOT-FS: $(mnt /usr)"
-    echo "MARCH-ETC-FS: $(mnt /etc)"
-    echo "MARCH-DONE"
+    echo "JANUS-BOOT-OK arch=$arch"
+    echo "JANUS-HOME-SOURCE: $(mnt /home)"
+    echo "JANUS-HOME-FILE: $(cat "$f" 2>/dev/null)"
+    echo "JANUS-SYS-FILE: $(cat "$g" 2>/dev/null)"
+    echo "JANUS-ROOT-FS: $(mnt /usr)"
+    echo "JANUS-ETC-FS: $(mnt /etc)"
+    echo "JANUS-DONE"
 } > /dev/console 2>&1
 "#;
 
@@ -383,11 +383,11 @@ mod tests {
     }
 
     #[test]
-    fn cmdline_uses_march_parameters_and_the_shared_label_scheme() {
+    fn cmdline_uses_janus_parameters_and_the_shared_label_scheme() {
         let a = Alpine;
         let c = a.live_cmdline(Arch::Arm64, "live-arm64", Persistence::Full);
-        assert!(c.contains("march.media=/live-arm64"));
-        assert!(c.contains("march.persist=persistence,persist-arm64"));
+        assert!(c.contains("janus.media=/live-arm64"));
+        assert!(c.contains("janus.persist=persistence,persist-arm64"));
         assert!(c.contains("console=ttyAMA0"));
         assert!(!a.live_cmdline(Arch::Amd64, "live-amd64", Persistence::None).contains("persist"));
     }
@@ -409,14 +409,14 @@ mod tests {
 
     #[test]
     fn init_script_is_valid_posix_sh_and_handles_each_mode() {
-        let dir = std::env::temp_dir().join(format!("march-init-check-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("janus-init-check-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join("init");
         std::fs::write(&p, INIT_SCRIPT).unwrap();
         let ok = std::process::Command::new("sh").arg("-n").arg(&p).status().unwrap().success();
         let _ = std::fs::remove_dir_all(&dir);
         assert!(ok, "init script has a syntax error");
-        for needle in ["march.media=", "march.persist=", "LABEL=", "switch_root", "union", "persistence.conf"] {
+        for needle in ["janus.media=", "janus.persist=", "LABEL=", "switch_root", "union", "persistence.conf"] {
             assert!(INIT_SCRIPT.contains(needle), "init script lacks {needle}");
         }
         assert!(!INIT_SCRIPT.contains("[["), "bashism in an ash script");
@@ -424,7 +424,7 @@ mod tests {
 
     #[test]
     fn selftest_prints_the_markers_the_harness_checks() {
-        for m in ["MARCH-BOOT-OK", "MARCH-HOME-SOURCE", "MARCH-HOME-FILE", "MARCH-SYS-FILE", "MARCH-DONE"] {
+        for m in ["JANUS-BOOT-OK", "JANUS-HOME-SOURCE", "JANUS-HOME-FILE", "JANUS-SYS-FILE", "JANUS-DONE"] {
             assert!(SELFTEST.contains(m));
         }
     }

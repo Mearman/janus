@@ -1,16 +1,16 @@
-# march
+# janus
 
 Build one bootable medium that boots **x86-64 and ARM64** machines natively
 (UEFI), as an ISO, a raw disk image, or written straight to a drive, with
 optional persistence that is shared across architectures.
 
 ```
-march build --iso out.iso                          # RAM-only live system
-march build --image disk.img --persistence full    # shared /home + per-arch overlays
-march build --device /dev/sdX --yes-erase /dev/sdX --persistence installed
-march persist-add --target usb.img --persistence data-only   # add a data partition to a written ISO
-march test-boot --iso out.iso --arch arm64         # boot under QEMU (OVMF / AAVMF)
-march doctor                                       # check host tools
+janus build --iso out.iso                          # RAM-only live system
+janus build --image disk.img --persistence full    # shared /home + per-arch overlays
+janus build --device /dev/sdX --yes-erase /dev/sdX --persistence installed
+janus persist-add --target usb.img --persistence data-only   # add a data partition to a written ISO
+janus test-boot --iso out.iso --arch arm64         # boot under QEMU (OVMF / AAVMF)
+janus doctor                                       # check host tools
 ```
 
 ## Layout
@@ -18,8 +18,8 @@ march doctor                                       # check host tools
 | crate | role |
 |---|---|
 | `core` | adapter trait, layouts, ISO/disk/hybrid targets, QEMU harness, helper protocol |
-| `cli` | `march` command |
-| `helper` | `march-helper`, the only component that runs as root (via `pkexec`, see `packaging/`) |
+| `cli` | `janus` command |
+| `helper` | `janus-helper`, the only component that runs as root (via `pkexec`, see `packaging/`) |
 | `gui` | GPUI front end; runs as the normal user and talks to the helper |
 
 Distributions are adapters (`ubuntu`, `debian`, `alpine`). An adapter fetches a
@@ -37,7 +37,7 @@ a kernel + initramfs. Everything else is shared.
 
 `cargo test` runs unit tests, including headless GPUI tests. `scripts/e2e.sh`
 builds media and boots them under QEMU on both architectures
-(`DISTRO=ubuntu|alpine scripts/e2e.sh all`; needs root and the tools `march doctor` lists).
+(`DISTRO=ubuntu|alpine scripts/e2e.sh all`; needs root and the tools `janus doctor` lists).
 
 ## Not covered
 

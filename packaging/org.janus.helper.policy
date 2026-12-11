@@ -2,13 +2,13 @@
 <!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
  "http://www.freedesktop.org/standards/PolicyKit/1.0/policyconfig.dtd">
 <!--
-  Lets the march front ends start march-helper as root after authentication.
-  Install to /usr/share/polkit-1/actions/ and the helper to /usr/libexec/march-helper
+  Lets the janus front ends start janus-helper as root after authentication.
+  Install to /usr/share/polkit-1/actions/ and the helper to /usr/libexec/janus-helper
   (the exec.path below must match the installed location exactly).
 -->
 <policyconfig>
-  <vendor>march</vendor>
-  <action id="org.march.helper.run">
+  <vendor>janus</vendor>
+  <action id="org.janus.helper.run">
     <description>Build bootable media and write it to disks</description>
     <message>Authentication is required to build bootable media and write to disks</message>
     <defaults>
@@ -16,6 +16,6 @@
       <allow_inactive>no</allow_inactive>
       <allow_active>auth_admin_keep</allow_active>
     </defaults>
-    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/march-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/janus-helper</annotate>
   </action>
 </policyconfig>

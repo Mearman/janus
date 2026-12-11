@@ -1,10 +1,10 @@
 //! The privilege boundary. A front end (CLI or GUI) that must not run as root
-//! talks to `march-helper`, which does. They exchange one JSON object per line:
+//! talks to `janus-helper`, which does. They exchange one JSON object per line:
 //! the client sends a [`Request`], the helper streams [`Message`]s back.
 //!
 //! The helper never trusts its client: [`validate_request`] checks everything
 //! before any privileged work starts, and the commands that run are only those
-//! `march-core` itself builds.
+//! `janus-core` itself builds.
 
 use crate::event::{Event, Reporter};
 use crate::runner::LocalRunner;
@@ -182,7 +182,7 @@ where
 }
 
 /// Run `request` through a helper process started with `helper_cmd`
-/// (for example `["pkexec", "/usr/libexec/march-helper"]`), forwarding its
+/// (for example `["pkexec", "/usr/libexec/janus-helper"]`), forwarding its
 /// events to `rep`. Setting `cancel` asks the helper to stop. Returns the
 /// job's output string.
 pub fn run_via_helper(
@@ -259,13 +259,13 @@ mod tests {
     use std::io::Cursor;
 
     fn spec(out: Output) -> BuildSpec {
-        BuildSpec::new("ubuntu", out, "/var/tmp/march/work".into())
+        BuildSpec::new("ubuntu", out, "/var/tmp/janus/work".into())
     }
 
     #[test]
     fn safe_paths() {
         assert!(safe_path(Path::new("/home/me/out.iso")).is_ok());
-        assert!(safe_path(Path::new("/var/tmp/march/out.iso")).is_ok());
+        assert!(safe_path(Path::new("/var/tmp/janus/out.iso")).is_ok());
         for bad in ["relative/x", "/etc/passwd", "/usr/bin/x", "/boot/grub/a", "/", "/x", "/home/../etc/x", "/var/lib/dpkg/x"] {
             assert!(safe_path(Path::new(bad)).is_err(), "accepted {bad}");
         }

@@ -86,7 +86,7 @@ impl BuildSpec {
             kernel_package: None,
             mirror: None,
             selftest: false,
-            volume_label: "MARCH_LIVE".into(),
+            volume_label: "JANUS_LIVE".into(),
             data_size_mib: None,
             confirmed_device: None,
         }

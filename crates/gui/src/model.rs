@@ -1,8 +1,8 @@
 //! Form state and the rules that turn it into a build request. No UI code
 //! lives here, so every rule is unit-tested.
 
-use march_core::device::BlockDevice;
-use march_core::{Arch, BuildSpec, Output, Persistence};
+use janus_core::device::BlockDevice;
+use janus_core::{Arch, BuildSpec, Output, Persistence};
 use std::path::PathBuf;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -73,11 +73,11 @@ impl Form {
             output: OutputKind::Iso,
             persistence: Persistence::None,
             packages: String::new(),
-            output_path: format!("{home}/march-output/march.iso"),
+            output_path: format!("{home}/janus-output/janus.iso"),
             image_size_mib: "4096".into(),
             selected_device: None,
             confirm: String::new(),
-            workdir: format!("{home}/.cache/march"),
+            workdir: format!("{home}/.cache/janus"),
         }
     }
 
@@ -267,7 +267,7 @@ pub fn describe_partitions(dev: &BlockDevice) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use march_core::device::Partition;
+    use janus_core::device::Partition;
 
     fn usb() -> BlockDevice {
         BlockDevice {
@@ -294,7 +294,7 @@ mod tests {
     fn defaults_build_a_valid_iso_request() {
         let spec = form().to_spec().unwrap();
         assert_eq!(spec.archs, vec![Arch::Amd64, Arch::Arm64]);
-        assert!(matches!(spec.output, Output::Iso { ref path } if path.ends_with("march.iso")));
+        assert!(matches!(spec.output, Output::Iso { ref path } if path.ends_with("janus.iso")));
         assert_eq!(spec.persistence, Persistence::None);
     }
 
@@ -314,9 +314,9 @@ mod tests {
     fn switching_output_updates_the_file_extension() {
         let mut f = form();
         f.set_output(OutputKind::Image);
-        assert!(f.output_path.ends_with("march.img"));
+        assert!(f.output_path.ends_with("janus.img"));
         f.set_output(OutputKind::Iso);
-        assert!(f.output_path.ends_with("march.iso"));
+        assert!(f.output_path.ends_with("janus.iso"));
         f.output_path = "/data/custom-name".into();
         f.set_output(OutputKind::Image);
         assert_eq!(f.output_path, "/data/custom-name");
@@ -408,7 +408,7 @@ mod tests {
     #[test]
     fn relative_paths_are_refused() {
         let mut f = form();
-        f.output_path = "march.iso".into();
+        f.output_path = "janus.iso".into();
         assert!(f.to_spec().is_err());
     }
 

@@ -146,8 +146,8 @@ impl OsAdapter for DebianFamily {
     }
 
     fn configure_live(&self, ctx: &Ctx, arch: Arch, rootfs: &Path) -> Result<()> {
-        fs::write(rootfs.join("etc/hostname"), "march\n")?;
-        fs::write(rootfs.join("etc/hosts"), "127.0.0.1 localhost\n127.0.1.1 march\n")?;
+        fs::write(rootfs.join("etc/hostname"), "janus\n")?;
+        fs::write(rootfs.join("etc/hosts"), "127.0.0.1 localhost\n127.0.1.1 janus\n")?;
 
         // DHCP on any wired interface via systemd-networkd.
         let net = rootfs.join("etc/systemd/network");
@@ -160,10 +160,10 @@ impl OsAdapter for DebianFamily {
         }
         ch.run("sh", &["-c", "echo 'user:live' | chpasswd"])?;
         fs::write(
-            rootfs.join("etc/sudoers.d/90-march"),
+            rootfs.join("etc/sudoers.d/90-janus"),
             "user ALL=(ALL) NOPASSWD:ALL\n",
         )?;
-        set_mode(&rootfs.join("etc/sudoers.d/90-march"), 0o440)?;
+        set_mode(&rootfs.join("etc/sudoers.d/90-janus"), 0o440)?;
         ch.run("systemctl", &["enable", "systemd-networkd.service", "systemd-resolved.service"])?;
 
         // Auto-login on the serial console the hypervisor/firmware exposes.
@@ -179,7 +179,7 @@ impl OsAdapter for DebianFamily {
 
         if ctx.spec.selftest {
             install_selftest(rootfs)?;
-            ch.run("systemctl", &["enable", "march-selftest.service"])?;
+            ch.run("systemctl", &["enable", "janus-selftest.service"])?;
         }
         Ok(())
     }
@@ -327,37 +327,37 @@ fn set_mode(p: &Path, mode: u32) -> Result<()> {
 /// Boot-time self-test: prints markers on the console so a harness can check
 /// which architecture booted and whether `/home` is shared.
 fn install_selftest(rootfs: &Path) -> Result<()> {
-    let script = rootfs.join("usr/local/sbin/march-selftest");
+    let script = rootfs.join("usr/local/sbin/janus-selftest");
     fs::create_dir_all(script.parent().unwrap())?;
     fs::write(
         &script,
         r#"#!/bin/sh
 # Prints machine-readable markers on the console.
-f=/home/user/march-test.txt
+f=/home/user/janus-test.txt
 arch=$(uname -m)
 if [ ! -e "$f" ]; then
     echo "written-on-$arch" > "$f" 2>/dev/null && chown user:user "$f" 2>/dev/null
 fi
 # System-level marker: lives in /etc, which a per-architecture overlay may persist.
-g=/etc/march-sysfile
+g=/etc/janus-sysfile
 [ -e "$g" ] || echo "sys-written-on-$arch" > "$g" 2>/dev/null
 # The harness stops the VM abruptly, so flush before reporting.
 sync
 {
-    echo "MARCH-BOOT-OK arch=$arch"
-    echo "MARCH-HOME-SOURCE: $(findmnt -no SOURCE,FSTYPE /home 2>/dev/null | tr '\n' ' ')"
-    echo "MARCH-HOME-FILE: $(cat "$f" 2>/dev/null)"
-    echo "MARCH-SYS-FILE: $(cat "$g" 2>/dev/null)"
-    echo "MARCH-ROOT-FS: $(findmnt -no FSTYPE /usr 2>/dev/null | tr '\n' ' ')"
-    echo "MARCH-ETC-FS: $(findmnt -no FSTYPE /etc 2>/dev/null | tr '\n' ' ')"
-    echo "MARCH-DONE"
+    echo "JANUS-BOOT-OK arch=$arch"
+    echo "JANUS-HOME-SOURCE: $(findmnt -no SOURCE,FSTYPE /home 2>/dev/null | tr '\n' ' ')"
+    echo "JANUS-HOME-FILE: $(cat "$f" 2>/dev/null)"
+    echo "JANUS-SYS-FILE: $(cat "$g" 2>/dev/null)"
+    echo "JANUS-ROOT-FS: $(findmnt -no FSTYPE /usr 2>/dev/null | tr '\n' ' ')"
+    echo "JANUS-ETC-FS: $(findmnt -no FSTYPE /etc 2>/dev/null | tr '\n' ' ')"
+    echo "JANUS-DONE"
 } > /dev/console 2>&1
 "#,
     )?;
     set_mode(&script, 0o755)?;
     fs::write(
-        rootfs.join("etc/systemd/system/march-selftest.service"),
-        "[Unit]\nDescription=march self-test markers\nAfter=local-fs.target home.mount\nWants=home.mount\n\n[Service]\nType=oneshot\nExecStart=/usr/local/sbin/march-selftest\n\n[Install]\nWantedBy=multi-user.target\n",
+        rootfs.join("etc/systemd/system/janus-selftest.service"),
+        "[Unit]\nDescription=janus self-test markers\nAfter=local-fs.target home.mount\nWants=home.mount\n\n[Service]\nType=oneshot\nExecStart=/usr/local/sbin/janus-selftest\n\n[Install]\nWantedBy=multi-user.target\n",
     )?;
     Ok(())
 }

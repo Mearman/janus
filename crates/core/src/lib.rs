@@ -1,4 +1,4 @@
-//! march-core: compose a Linux system for several CPU architectures and write
+//! janus-core: compose a Linux system for several CPU architectures and write
 //! it to a bootable ISO, disk image or device.
 //!
 //! Layers: `adapter` (per-OS) → `layout` (boot config) → `target` (output).

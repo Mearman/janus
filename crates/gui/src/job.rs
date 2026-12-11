@@ -1,9 +1,9 @@
 //! Runs a build through the privileged helper on a background thread and
 //! hands progress to the UI over a channel. No UI code lives here.
 
-use march_core::event::{ChannelReporter, Event};
-use march_core::protocol::{run_via_helper, Request};
-use march_core::BuildSpec;
+use janus_core::event::{ChannelReporter, Event};
+use janus_core::protocol::{run_via_helper, Request};
+use janus_core::BuildSpec;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver};
@@ -27,7 +27,7 @@ impl Job {
     }
 }
 
-/// Start `request` through `helper_cmd` (e.g. `["pkexec", "/usr/libexec/march-helper"]`).
+/// Start `request` through `helper_cmd` (e.g. `["pkexec", "/usr/libexec/janus-helper"]`).
 pub fn start(helper_cmd: Vec<String>, spec: BuildSpec) -> Job {
     let (tx, rx) = channel::<Update>();
     let cancel = Arc::new(AtomicBool::new(false));
@@ -55,25 +55,25 @@ pub fn start(helper_cmd: Vec<String>, spec: BuildSpec) -> Job {
 
 /// The command that starts the privileged helper.
 ///
-/// `MARCH_HELPER` overrides the helper path. The helper is started through
-/// `pkexec` (polkit) unless `MARCH_NO_PKEXEC` is set, so this process never
+/// `JANUS_HELPER` overrides the helper path. The helper is started through
+/// `pkexec` (polkit) unless `JANUS_NO_PKEXEC` is set, so this process never
 /// needs to be root.
 pub fn helper_command() -> Vec<String> {
-    let path = std::env::var_os("MARCH_HELPER")
+    let path = std::env::var_os("JANUS_HELPER")
         .map(PathBuf::from)
         .or_else(|| {
-            let installed = PathBuf::from("/usr/libexec/march-helper");
+            let installed = PathBuf::from("/usr/libexec/janus-helper");
             installed.exists().then_some(installed)
         })
         .or_else(|| {
             std::env::current_exe().ok().and_then(|e| {
-                let sibling = e.parent()?.join("march-helper");
+                let sibling = e.parent()?.join("janus-helper");
                 sibling.exists().then_some(sibling)
             })
         })
-        .unwrap_or_else(|| PathBuf::from("/usr/libexec/march-helper"));
+        .unwrap_or_else(|| PathBuf::from("/usr/libexec/janus-helper"));
     let mut cmd = Vec::new();
-    if std::env::var_os("MARCH_NO_PKEXEC").is_none() {
+    if std::env::var_os("JANUS_NO_PKEXEC").is_none() {
         cmd.push("pkexec".to_string());
     }
     cmd.push(path.to_string_lossy().into_owned());
@@ -89,13 +89,13 @@ pub fn effective_uid() -> Option<u32> {
 
 /// The GUI must not run as root; the helper is the only privileged part.
 pub fn running_as_root() -> bool {
-    effective_uid() == Some(0) && std::env::var_os("MARCH_ALLOW_ROOT").is_none()
+    effective_uid() == Some(0) && std::env::var_os("JANUS_ALLOW_ROOT").is_none()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use march_core::{BuildSpec, Output};
+    use janus_core::{BuildSpec, Output};
     use std::time::Duration;
 
     fn spec() -> BuildSpec {
@@ -142,7 +142,7 @@ echo '{"msg":"finished","output":null,"error":"request refused: nope"}'"#;
 
     #[test]
     fn a_missing_helper_is_an_error_not_a_hang() {
-        let job = start(vec!["/nonexistent/march-helper".into()], spec());
+        let job = start(vec!["/nonexistent/janus-helper".into()], spec());
         let updates = drain(&job);
         assert!(matches!(updates.last(), Some(Update::Finished(Err(_)))));
     }

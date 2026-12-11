@@ -1,9 +1,9 @@
 #!/bin/sh
-# march-init: initramfs init for distributions without a live-boot equivalent.
+# janus-init: initramfs init for distributions without a live-boot equivalent.
 #
 # Kernel parameters:
-#   march.media=/live-<arch>   directory on the medium holding filesystem.squashfs
-#   march.persist=a,b          labels of persistence volumes (persistence.conf format)
+#   janus.media=/live-<arch>   directory on the medium holding filesystem.squashfs
+#   janus.persist=a,b          labels of persistence volumes (persistence.conf format)
 #   root=LABEL=x               installed mode: mount that filesystem as the root
 #
 # Written for busybox ash: no bashisms.
@@ -17,14 +17,14 @@ mount -t sysfs sysfs /sys
 mount -t devtmpfs devtmpfs /dev
 mkdir -p /run /ro /rw /medium /pv /newroot
 
-log() { echo "march-init: $*" >/dev/console 2>&1; }
+log() { echo "janus-init: $*" >/dev/console 2>&1; }
 die() { log "FATAL: $*"; log "dropping to a shell"; exec /bin/sh </dev/console >/dev/console 2>&1; }
 
 MEDIA=""; PERSIST=""; ROOT=""
 for p in $(cat /proc/cmdline); do
     case "$p" in
-        march.media=*)   MEDIA="${p#march.media=}" ;;
-        march.persist=*) PERSIST="${p#march.persist=}" ;;
+        janus.media=*)   MEDIA="${p#janus.media=}" ;;
+        janus.persist=*) PERSIST="${p#janus.persist=}" ;;
         root=*)          ROOT="${p#root=}" ;;
     esac
 done
@@ -56,7 +56,7 @@ if [ -z "$MEDIA" ] && [ -n "$ROOT" ]; then
     mount -t ext4 -o rw "$rootdev" /newroot || die "cannot mount $rootdev"
 else
 # --------------------------------------------------------------------- live
-    [ -n "$MEDIA" ] || die "no march.media= and no root= on the kernel command line"
+    [ -n "$MEDIA" ] || die "no janus.media= and no root= on the kernel command line"
     find_medium() {
         for sys in /sys/class/block/*; do
             d="/dev/${sys##*/}"
@@ -104,8 +104,8 @@ else
             fi
         done <"$pv/persistence.conf"
     done
-    mkdir -p /newroot/run/march/medium /newroot/run/march/pv
-    mount --move /medium /newroot/run/march/medium
+    mkdir -p /newroot/run/janus/medium /newroot/run/janus/pv
+    mount --move /medium /newroot/run/janus/medium
 fi
 
 mkdir -p /newroot/proc /newroot/sys /newroot/dev /newroot/run
