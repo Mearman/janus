@@ -165,7 +165,7 @@ pub const INFO: [ArchInfo; 6] = [
             machine: "q35",
             cpu: "max",
             scsi_cdrom: false,
-            code: &["/usr/share/OVMF/OVMF32_CODE_4M.secboot.fd", "/usr/share/OVMF/OVMF32_CODE_4M.fd"],
+            code: &["/usr/share/OVMF/OVMF32_CODE_4M.fd", "/usr/share/OVMF/OVMF32_CODE_4M.secboot.fd"],
             vars: &["/usr/share/OVMF/OVMF32_VARS_4M.fd"],
             firmware_package: "ovmf-ia32",
         },
