@@ -87,6 +87,7 @@ packages, a hybrid ISO gaining a data partition, a loop block device (refused
 without `--yes-erase`) and an installed image with a root per architecture.
 All four have passed for riscv64 and armhf on Ubuntu and for i386 and loongarch64 on Alpine
 (`DISTRO=alpine KERNEL=linux-lts`); the other distro and architecture pairings have not been run.
+`scripts/e2e-4kn.sh` writes amd64 media to a 4096-byte-sector loop device and boots it with 4096-byte guest blocks.
 `scripts/e2e-all-arch.sh` builds one ISO with all six architectures from a single command and boots
 each architecture from it with its own firmware (`DISTRO=alpine KERNEL=linux-lts`; Alpine publishes all six). All six boot from one ISO.
 armhf's QEMU devices sit on virtio-mmio (Alpine's armv7 kernel has no generic PCI host driver); armhf passes
@@ -106,4 +107,4 @@ QEMU with UEFI firmware.
 
 ### Writing to a block device from the GUI
 
-Checked against `/dev/zram0` (4 GiB, 4096-byte sectors): the GUI refuses mounted drives, requires the exact path typed before the erase button enables, and the helper then partitions the device and writes the image (the GUI showed "Done: /dev/zram0" and the table was correct). This found a bug (partition tables counted 512-byte sectors; they are now sized in MiB). The write completes and the GPT is correct. Booting a 4096-byte-sector device under QEMU reaches the kernel but then fails reading the live squashfs, so 4Kn drives are not claimed to boot. Drives with 512-byte sectors are the tested case.
+Checked against `/dev/zram0` (4 GiB, 4096-byte sectors): the GUI refuses mounted drives, requires the exact path typed before the erase button enables, and the helper then partitions the device and writes the image (the GUI showed "Done: /dev/zram0" and the table was correct). This found a bug (partition tables counted 512-byte sectors; they are now sized in MiB). The write completes and the GPT is correct. A medium written to a 4096-byte-sector loop device boots under QEMU when the guest is given 4096-byte blocks (`janus test-boot --sector-size 4096`, `scripts/e2e-4kn.sh`); the earlier squashfs read failure came from presenting such a disk to the guest with 512-byte blocks. It has not been tried on a physical 4Kn drive. Appending partitions to a hybrid ISO on a 4096-byte-sector drive follows the drive's sector size but has not been booted.
