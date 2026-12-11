@@ -76,8 +76,10 @@ scenario_hybrid() {
   local iso="$WORK/out/$ARCH-hybrid.iso" img="$WORK/out/$ARCH-hybrid-usb.img"
   "${BUILD[@]}" --persistence data-only --iso "$iso" >/dev/null
   cp "$iso" "$img"
+  # Leave room after the ISO whatever its size (an Alpine multi-arch ISO is about 2 GiB).
+  local grow=$(( $(stat -c %s "$iso") / 1048576 + 1000 ))
   "$JANUS" persist-add --distro "$DISTRO" --target "$img" --persistence data-only \
-    --grow-to-mib 1500 --workdir "$WORK" >/dev/null
+    --grow-to-mib "$grow" --workdir "$WORK" >/dev/null
   check "partition labelled persistence was appended" <(sfdisk -d "$img") 'name="persistence"'
   boot_disk "$ARCH" "$WORK/$ARCH-hyb.log" "$img"
   check "$ARCH boots from the hybrid medium" "$WORK/$ARCH-hyb.log" "JANUS-BOOT-OK arch=$M"
