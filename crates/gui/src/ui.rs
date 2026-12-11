@@ -7,6 +7,7 @@ use gpui::{
     SharedString, Window,
 };
 use janus_core::device::{self, BlockDevice};
+use janus_core::Arch;
 use janus_core::event::{Event, NullReporter};
 use janus_core::runner::LocalRunner;
 use std::collections::VecDeque;
@@ -326,26 +327,16 @@ impl Render for JanusApp {
                     }
                 }))
         });
-        let arch_chip = |id: &'static str, label: &'static str, on: bool, cx: &mut Context<Self>| {
-            chip_style(on, !running)(div().id(id)).child(label).on_click(cx.listener(
-                move |this, _, _, cx| {
-                    if this.running() {
-                        return;
+        let archs = div().flex().flex_wrap().gap_2().children(Arch::ALL.map(|arch| {
+            chip_style(self.form.has_arch(arch), !running)(div().id(SharedString::from(format!("arch-{arch}"))))
+                .child(format!("{arch} ({})", arch.machine()))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if !this.running() {
+                        this.form.toggle_arch(arch);
+                        cx.notify();
                     }
-                    if id == "arch-amd64" {
-                        this.form.amd64 = !this.form.amd64;
-                    } else {
-                        this.form.arm64 = !this.form.arm64;
-                    }
-                    cx.notify();
-                },
-            ))
-        };
-        let archs = div()
-            .flex()
-            .gap_2()
-            .child(arch_chip("arch-amd64", "amd64 (x86-64)", self.form.amd64, cx))
-            .child(arch_chip("arch-arm64", "arm64 (aarch64)", self.form.arm64, cx));
+                }))
+        }));
 
         // Output kind.
         let outputs = OutputKind::ALL.map(|k| {
@@ -773,12 +764,69 @@ echo '{"msg":"finished","output":"/home/me/janus.iso","error":null}'"#,
         let _ = std::fs::remove_file(helper);
     }
 
+    /// Drives a real build through the real `janus-helper` binary, observing
+    /// live progress as it arrives. Needs network, root-capable tooling and a
+    /// few minutes, so it only runs on request:
+    ///   JANUS_REAL_HELPER=target/release/janus-helper JANUS_REAL_WORKDIR=/work \
+    ///     cargo test -p janus-gui -- --ignored real_helper
+    #[gpui::test]
+    #[ignore = "runs a real Alpine build; set JANUS_REAL_HELPER and JANUS_REAL_WORKDIR"]
+    fn real_helper_build_reports_live_progress(cx: &mut TestAppContext) {
+        let helper = std::path::PathBuf::from(std::env::var("JANUS_REAL_HELPER").expect("JANUS_REAL_HELPER"));
+        let workdir = std::env::var("JANUS_REAL_WORKDIR").expect("JANUS_REAL_WORKDIR");
+        let out = std::env::temp_dir().join(format!("janus-gui-real-{}", std::process::id()));
+        std::fs::create_dir_all(&out).unwrap();
+        let iso = out.join("gui.iso");
+
+        let w = open(cx);
+        use_helper(cx, w, &helper);
+        w.update(cx, |app, _, cx| {
+            app.form.distro = "alpine".into();
+            app.form.chosen = vec![Arch::Amd64];
+            app.output_path.update(cx, |f, _| f.text = iso.to_string_lossy().into_owned());
+            app.workdir.update(cx, |f, _| f.text = workdir.clone());
+            app.start(cx);
+            assert!(app.job.is_some(), "did not start: {:?}", app.notice);
+        })
+        .unwrap();
+
+        // Poll like the UI does, remembering every stage and the log growth.
+        let deadline = Instant::now() + Duration::from_secs(1800);
+        let mut stages: Vec<String> = Vec::new();
+        let mut saw_log_before_finish = false;
+        let result = loop {
+            let (stage, logged, result) = w
+                .update(cx, |app, _, cx| {
+                    app.poll(cx);
+                    let p = app.progress.as_ref().unwrap();
+                    (p.stage.clone(), p.log.len(), p.result.clone())
+                })
+                .unwrap();
+            if stages.last() != Some(&stage) {
+                stages.push(stage);
+            }
+            if result.is_none() && logged > 0 {
+                saw_log_before_finish = true;
+            }
+            if let Some(r) = result {
+                break r;
+            }
+            assert!(Instant::now() < deadline, "build never finished: {stages:?}");
+            std::thread::sleep(Duration::from_millis(100));
+        };
+        eprintln!("stages seen: {stages:?}");
+        assert_eq!(result, Ok(iso.to_string_lossy().into_owned()));
+        assert!(stages.len() >= 3, "expected several live stages, saw {stages:?}");
+        assert!(saw_log_before_finish, "no log lines arrived while the build was running");
+        assert!(std::fs::metadata(&iso).unwrap().len() > 1_000_000, "ISO missing or tiny");
+        let _ = std::fs::remove_dir_all(out);
+    }
+
     #[gpui::test]
     fn invalid_forms_do_not_start_and_explain_why(cx: &mut TestAppContext) {
         let w = open(cx);
         w.update(cx, |app, _, cx| {
-            app.form.amd64 = false;
-            app.form.arm64 = false;
+            app.form.chosen.clear();
             app.start(cx);
             assert!(!app.running());
             assert!(app.notice.as_deref().unwrap_or("").contains("architecture"));
