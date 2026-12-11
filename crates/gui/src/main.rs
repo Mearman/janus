@@ -1,7 +1,22 @@
-//! march-gui: desktop front end.
+//! march-gui: desktop front end. Runs as the normal user; every privileged
+//! step goes through `march-helper` (via polkit), never through this process.
 
-#![allow(dead_code)]
 mod job;
 mod model;
+mod ui;
 
-fn main() {}
+use gpui::{px, size, App, Bounds, WindowBounds, WindowOptions, prelude::*};
+use gpui_platform::application;
+
+fn main() {
+    env_logger::init();
+    application().run(|cx: &mut App| {
+        let bounds = Bounds::centered(None, size(px(1180.), px(820.)), cx);
+        cx.open_window(
+            WindowOptions { window_bounds: Some(WindowBounds::Windowed(bounds)), ..Default::default() },
+            |_, cx| cx.new(ui::MarchApp::new),
+        )
+        .detach_and_log_err(cx);
+        cx.activate(true);
+    });
+}
