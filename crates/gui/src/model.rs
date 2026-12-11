@@ -49,8 +49,8 @@ pub fn persistence_help(p: Persistence) -> &'static str {
 #[derive(Clone, Debug)]
 pub struct Form {
     pub distro: String,
-    pub amd64: bool,
-    pub arm64: bool,
+    /// Chosen architectures (any subset of [`Arch::ALL`]).
+    pub chosen: Vec<Arch>,
     pub output: OutputKind,
     pub persistence: Persistence,
     /// Free text: package names separated by spaces or commas.
@@ -68,8 +68,7 @@ impl Form {
     pub fn new(home: &str) -> Self {
         Self {
             distro: "ubuntu".into(),
-            amd64: true,
-            arm64: true,
+            chosen: Arch::DEFAULT.to_vec(),
             output: OutputKind::Iso,
             persistence: Persistence::None,
             packages: String::new(),
@@ -81,15 +80,21 @@ impl Form {
         }
     }
 
+    /// The chosen architectures, in the tool's canonical order.
     pub fn archs(&self) -> Vec<Arch> {
-        let mut v = Vec::new();
-        if self.amd64 {
-            v.push(Arch::Amd64);
+        Arch::ALL.iter().copied().filter(|a| self.chosen.contains(a)).collect()
+    }
+
+    pub fn has_arch(&self, arch: Arch) -> bool {
+        self.chosen.contains(&arch)
+    }
+
+    pub fn toggle_arch(&mut self, arch: Arch) {
+        if let Some(i) = self.chosen.iter().position(|a| *a == arch) {
+            self.chosen.remove(i);
+        } else {
+            self.chosen.push(arch);
         }
-        if self.arm64 {
-            v.push(Arch::Arm64);
-        }
-        v
     }
 
     pub fn persistence_allowed(&self, p: Persistence) -> bool {
@@ -151,6 +156,15 @@ impl Form {
         }
         if !self.persistence_allowed(self.persistence) {
             p.push("An ISO cannot use the Installed mode.".into());
+        }
+        // Ask the distribution up front, so an impossible choice is explained here
+        // rather than after a long download.
+        if let Ok(adapter) = janus_core::adapters::get(&self.distro) {
+            for arch in self.archs() {
+                if let Err(e) = adapter.supports(adapter.default_suite(), arch) {
+                    p.push(format!("{e}"));
+                }
+            }
         }
         match self.output {
             OutputKind::Iso | OutputKind::Image => {
@@ -325,11 +339,37 @@ mod tests {
     #[test]
     fn needs_at_least_one_architecture() {
         let mut f = form();
-        f.amd64 = false;
-        f.arm64 = false;
+        f.chosen.clear();
         assert!(f.to_spec().is_err());
-        f.arm64 = true;
+        f.toggle_arch(Arch::Arm64);
         assert_eq!(f.to_spec().unwrap().archs, vec![Arch::Arm64]);
+    }
+
+    #[test]
+    fn any_combination_of_the_six_architectures_can_be_chosen() {
+        let mut f = form();
+        f.distro = "alpine".into();
+        f.chosen.clear();
+        for a in Arch::ALL.iter().rev() {
+            f.toggle_arch(*a);
+        }
+        // Reported in canonical order whatever order they were ticked in.
+        assert_eq!(f.archs(), Arch::ALL.to_vec());
+        assert_eq!(f.to_spec().unwrap().archs, Arch::ALL.to_vec());
+        f.toggle_arch(Arch::Riscv64);
+        assert!(!f.has_arch(Arch::Riscv64));
+        assert_eq!(f.archs().len(), 5);
+    }
+
+    #[test]
+    fn a_distro_that_does_not_publish_an_architecture_is_explained() {
+        let mut f = form();
+        f.distro = "ubuntu".into();
+        f.toggle_arch(Arch::I386);
+        let problems = f.problems();
+        assert!(problems.iter().any(|p| p.contains("i386")), "{problems:?}");
+        f.distro = "alpine".into();
+        assert!(f.problems().is_empty(), "{:?}", f.problems());
     }
 
     #[test]
