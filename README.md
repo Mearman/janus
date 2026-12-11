@@ -103,3 +103,7 @@ A GUI test that drives a real build through `janus-helper` runs on request:
 Secure Boot, disk encryption, non-UEFI boards, non-Linux systems, building on
 macOS/Windows. Booting on real hardware has not been tested; verification is
 QEMU with UEFI firmware.
+
+### Writing to a block device from the GUI
+
+Checked against `/dev/zram0` (4 GiB, 4096-byte sectors): the GUI refuses mounted drives, requires the exact path typed before the erase button enables, and the helper then partitions the device. This found a bug (partition tables counted 512-byte sectors; they are now sized in MiB). The write completes and the GPT is correct. Booting a 4096-byte-sector device under QEMU reaches the kernel but then fails reading the live squashfs, so 4Kn drives are not claimed to boot. Drives with 512-byte sectors are the tested case.
