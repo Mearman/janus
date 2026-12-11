@@ -26,6 +26,9 @@ pub struct QemuInfo {
     pub cpu: &'static str,
     /// Attach the ISO through virtio-scsi (machines without an IDE controller).
     pub scsi_cdrom: bool,
+    /// Virtio devices sit on virtio-mmio transports rather than PCI (a kernel without a
+    /// generic PCI host driver, such as Alpine's armv7 one, only sees those).
+    pub virtio_mmio: bool,
     /// Candidate firmware code images (pflash), first existing wins.
     pub code: &'static [&'static str],
     /// Candidate writable UEFI variable store templates.
@@ -96,6 +99,7 @@ pub const INFO: [ArchInfo; 6] = [
             machine: "q35",
             cpu: "max",
             scsi_cdrom: false,
+            virtio_mmio: false,
             code: OVMF,
             vars: OVMF_VARS,
             firmware_package: "ovmf",
@@ -121,6 +125,7 @@ pub const INFO: [ArchInfo; 6] = [
             machine: "virt",
             cpu: "max",
             scsi_cdrom: true,
+            virtio_mmio: false,
             code: &["/usr/share/AAVMF/AAVMF_CODE.fd", "/usr/share/edk2/aarch64/QEMU_EFI-pflash.raw"],
             vars: &["/usr/share/AAVMF/AAVMF_VARS.fd", "/usr/share/edk2/aarch64/vars-template-pflash.raw"],
             firmware_package: "qemu-efi-aarch64",
@@ -146,6 +151,7 @@ pub const INFO: [ArchInfo; 6] = [
             machine: "virt",
             cpu: "max",
             scsi_cdrom: true,
+            virtio_mmio: true,
             code: &["/usr/share/AAVMF/AAVMF32_CODE.fd", "/usr/share/edk2/arm/QEMU_EFI-pflash.raw"],
             vars: &["/usr/share/AAVMF/AAVMF32_VARS.fd", "/usr/share/edk2/arm/vars-template-pflash.raw"],
             firmware_package: "qemu-efi-arm",
@@ -171,6 +177,7 @@ pub const INFO: [ArchInfo; 6] = [
             machine: "q35",
             cpu: "max",
             scsi_cdrom: false,
+            virtio_mmio: false,
             code: &["/usr/share/OVMF/OVMF32_CODE_4M.fd", "/usr/share/OVMF/OVMF32_CODE_4M.secboot.fd"],
             vars: &["/usr/share/OVMF/OVMF32_VARS_4M.fd"],
             firmware_package: "ovmf-ia32",
@@ -197,6 +204,7 @@ pub const INFO: [ArchInfo; 6] = [
             machine: "virt,acpi=off",
             cpu: "rv64",
             scsi_cdrom: true,
+            virtio_mmio: false,
             code: &["/usr/share/qemu-efi-riscv64/RISCV_VIRT_CODE.fd", "/usr/share/edk2/riscv/RISCV_VIRT_CODE.fd"],
             vars: &["/usr/share/qemu-efi-riscv64/RISCV_VIRT_VARS.fd", "/usr/share/edk2/riscv/RISCV_VIRT_VARS.fd"],
             firmware_package: "qemu-efi-riscv64",
@@ -222,6 +230,7 @@ pub const INFO: [ArchInfo; 6] = [
             machine: "virt",
             cpu: "la464",
             scsi_cdrom: true,
+            virtio_mmio: false,
             code: &["/usr/share/qemu-efi-loongarch64/QEMU_EFI.fd", "/usr/share/edk2/loongarch64/QEMU_EFI-pflash.raw"],
             vars: &[],
             firmware_package: "qemu-efi-loongarch64",

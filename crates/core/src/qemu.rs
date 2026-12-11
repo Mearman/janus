@@ -61,6 +61,7 @@ pub fn command(t: &BootTest) -> Result<Command> {
 
     let q = &t.arch.info().qemu;
     let host_native = crate::host::host_arch() == Some(t.arch) && Path::new("/dev/kvm").exists();
+    let vt = if q.virtio_mmio { "device" } else { "pci" };
     let mut c = Command::new(q.binary);
     c.args(["-machine", q.machine]);
     if host_native {
@@ -80,7 +81,7 @@ pub fn command(t: &BootTest) -> Result<Command> {
 
     if let Some(iso) = &t.cdrom {
         if q.scsi_cdrom {
-            c.args(["-device", "virtio-scsi-pci,id=scsi0"]);
+            c.args(["-device", &format!("virtio-scsi-{vt},id=scsi0")]);
             c.arg("-drive").arg(format!("if=none,id=cd0,media=cdrom,readonly=on,file={}", iso.display()));
             c.args(["-device", "scsi-cd,drive=cd0,bootindex=1"]);
         } else {
@@ -90,9 +91,9 @@ pub fn command(t: &BootTest) -> Result<Command> {
     for (i, d) in t.disks.iter().enumerate() {
         c.arg("-drive").arg(format!("if=none,id=d{i},format=raw,file={}", d.display()));
         let boot = if t.cdrom.is_none() && i == 0 { ",bootindex=1" } else { "" };
-        c.arg("-device").arg(format!("virtio-blk-pci,drive=d{i}{boot}"));
+        c.arg("-device").arg(format!("virtio-blk-{vt},drive=d{i}{boot}"));
     }
-    c.args(["-device", "virtio-rng-pci"]);
+    c.args(["-device", &format!("virtio-rng-{vt}")]);
     if q.scsi_cdrom {
         // Not strictly needed, but keeps the console output flowing on TCG.
         c.args(["-net", "none"]);
