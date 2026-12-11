@@ -1,18 +1,20 @@
 //! Concrete OS adapters.
 
+pub mod alpine;
 pub mod debian;
 
 use crate::adapter::OsAdapter;
 use anyhow::{bail, Result};
 
 pub fn ids() -> &'static [&'static str] {
-    &["ubuntu", "debian"]
+    &["ubuntu", "debian", "alpine"]
 }
 
 pub fn get(id: &str) -> Result<Box<dyn OsAdapter>> {
     match id {
         "ubuntu" => Ok(Box::new(debian::DebianFamily::ubuntu())),
         "debian" => Ok(Box::new(debian::DebianFamily::debian())),
+        "alpine" => Ok(Box::new(alpine::Alpine)),
         other => bail!("unknown distro '{other}' (available: {})", ids().join(", ")),
     }
 }
