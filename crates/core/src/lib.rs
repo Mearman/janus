@@ -3,8 +3,14 @@
 //!
 //! Layers: `adapter` (per-OS) → `layout` (boot config) → `target` (output).
 
+pub mod adapter;
+pub mod adapters;
 pub mod arch;
+pub mod chroot;
 pub mod event;
+pub mod host;
 pub mod runner;
+pub mod spec;
 
 pub use arch::Arch;
+pub use spec::{BuildSpec, Output, Persistence};

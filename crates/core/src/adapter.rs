@@ -1,0 +1,106 @@
+//! The OS adapter interface. Everything distribution-specific lives behind
+//! this trait; compose/layout/target code never mentions a package manager.
+
+use crate::arch::Arch;
+use crate::event::Reporter;
+use crate::runner::Runner;
+use crate::spec::{BuildSpec, Persistence};
+use anyhow::Result;
+use std::path::{Path, PathBuf};
+
+/// Everything an adapter needs while it works.
+pub struct Ctx<'a> {
+    pub runner: &'a dyn Runner,
+    pub rep: &'a dyn Reporter,
+    pub spec: &'a BuildSpec,
+}
+
+/// What an adapter hands back after preparing one architecture.
+#[derive(Debug, Clone)]
+pub struct BootArtifacts {
+    pub kernel: PathBuf,
+    pub initrd: PathBuf,
+    /// Directory containing GRUB modules for this architecture's EFI platform
+    /// (`<dir>` such that `<dir>/*.mod` exist), for `grub-mkstandalone -d`.
+    pub grub_modules: PathBuf,
+}
+
+/// A labelled volume the boot process looks for to find persistent data.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PersistVolume {
+    pub label: String,
+    /// `Some(arch)` for a volume used by one architecture only; `None` if shared.
+    pub arch: Option<Arch>,
+    /// Name of the config file at the volume root (e.g. `persistence.conf`).
+    pub conf_name: String,
+    pub conf: String,
+}
+
+#[derive(Debug, Default, Clone)]
+pub struct SyncReport {
+    pub installed: Vec<String>,
+    pub skipped: Vec<String>,
+}
+
+/// Label of the partition holding `/home` in installed mode.
+pub const HOME_LABEL: &str = "march-home";
+
+/// Label of the root partition of `arch` in installed mode.
+pub fn root_label(arch: Arch) -> String {
+    format!("root-{}", arch.deb())
+}
+
+pub trait OsAdapter: Send + Sync {
+    fn id(&self) -> &'static str;
+    fn default_suite(&self) -> &'static str;
+
+    /// Host tools this adapter needs, beyond the ones every build needs.
+    fn required_tools(&self) -> &'static [&'static str] {
+        &[]
+    }
+
+    /// Create a bootable base system for `arch` in `dest` (kernel, initramfs
+    /// hooks for live boot, bootloader modules).
+    fn fetch_rootfs(&self, ctx: &Ctx, arch: Arch, dest: &Path) -> Result<()>;
+
+    /// Live-system tweaks: default user, hostname, optional self-test hooks.
+    fn configure_live(&self, ctx: &Ctx, arch: Arch, rootfs: &Path) -> Result<()>;
+
+    /// Apply the shared package list for this architecture. Packages that do
+    /// not exist for it must be skipped (and reported), not fatal.
+    fn sync_packages(
+        &self,
+        ctx: &Ctx,
+        arch: Arch,
+        rootfs: &Path,
+        packages: &[String],
+    ) -> Result<SyncReport>;
+
+    /// Finalise the initramfs and copy the kernel and initramfs out of the rootfs.
+    fn install_boot(&self, ctx: &Ctx, arch: Arch, rootfs: &Path, out: &Path)
+        -> Result<BootArtifacts>;
+
+    /// Kernel command line for the live system of `arch`, whose files sit in
+    /// `/<media_dir>` on the boot medium.
+    fn live_cmdline(&self, arch: Arch, media_dir: &str, persistence: Persistence) -> String;
+
+    /// Persistence volumes this distribution's boot process expects.
+    fn persistence_volumes(&self, persistence: Persistence, archs: &[Arch]) -> Vec<PersistVolume>;
+
+    /// Kernel command line for an installed (non-live) system whose root
+    /// filesystem has the label `root_label`.
+    fn installed_cmdline(&self, arch: Arch, root_label: &str) -> String {
+        format!("root=LABEL={root_label} rw console=tty0 console={}", arch.serial_console())
+    }
+
+    /// `/etc/fstab` for an installed system: its own root plus the shared home.
+    fn fstab(&self, root_label: &str, home_label: &str) -> String {
+        format!(
+            "LABEL={root_label} / ext4 defaults 0 1\nLABEL={home_label} /home ext4 defaults,nofail 0 2\n"
+        )
+    }
+}
+
+pub fn get(id: &str) -> Result<Box<dyn OsAdapter>> {
+    crate::adapters::get(id)
+}
