@@ -29,7 +29,7 @@ for p in $(cat /proc/cmdline); do
     esac
 done
 
-for m in loop squashfs overlay ext4 vfat isofs sr_mod virtio_blk virtio_scsi virtio_pci \
+for m in loop squashfs overlay ext4 vfat isofs sr_mod virtio_mmio virtio_blk virtio_scsi virtio_pci \
          ahci nvme usb_storage uas sd_mod xhci_pci ehci_pci; do
     modprobe "$m" 2>/dev/null
 done
