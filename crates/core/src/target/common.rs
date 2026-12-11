@@ -58,7 +58,8 @@ fn stage_tree(
             &Cmd::new("mksquashfs")
                 .path(&inp.rootfs)
                 .path(&dir.join("filesystem.squashfs"))
-                .args(["-comp", "zstd", "-Xcompression-level", "6", "-noappend", "-quiet"])
+                .args(adapter.squashfs_compression(inp.arch))
+                .args(["-noappend", "-quiet"])
                 .args(["-wildcards", "-e", "boot/*"]),
         )?;
     }

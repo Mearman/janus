@@ -60,6 +60,12 @@ pub trait OsAdapter: Send + Sync {
         Ok(())
     }
 
+    /// `mksquashfs` compression options for `arch`'s live system. The default
+    /// is zstd; override where the distribution's kernel cannot read it.
+    fn squashfs_compression(&self, _arch: Arch) -> &'static [&'static str] {
+        &["-comp", "zstd", "-Xcompression-level", "6"]
+    }
+
     /// Changes whenever the adapter's own build inputs change (for example an
     /// embedded script), so cached systems prepared by older code are rebuilt.
     fn cache_key(&self) -> String {

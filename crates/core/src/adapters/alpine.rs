@@ -110,6 +110,14 @@ impl OsAdapter for Alpine {
         &["curl", "tar"]
     }
 
+    fn squashfs_compression(&self, arch: Arch) -> &'static [&'static str] {
+        match arch {
+            // Alpine's loongarch64 kernel is built without squashfs zstd support.
+            Arch::Loongarch64 => &["-comp", "gzip"],
+            _ => &["-comp", "zstd", "-Xcompression-level", "6"],
+        }
+    }
+
     fn cache_key(&self) -> String {
         // The initramfs embeds this script, so a change must rebuild cached systems.
         let h = INIT_SCRIPT.bytes().fold(0xcbf29ce484222325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3));
