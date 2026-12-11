@@ -28,7 +28,7 @@ boot_disk() { # arch log disk
 }
 
 boot() { # mode arch log [disks...]
-  local mode=$1 arch=$2 log=$3; shift 3
+  local mode=$1 arch=$2 log=$3 d; shift 3
   local args=()
   for d in "$@"; do args+=(--disk "$d"); done
   "$MARCH" test-boot --iso "$WORK/out/$mode.iso" --arch "$arch" "${args[@]}" \
