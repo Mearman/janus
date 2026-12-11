@@ -112,6 +112,8 @@ impl OsAdapter for DebianFamily {
         host::ensure_emulation(ctx.runner, ctx.rep, arch)?;
         let cache = ctx.spec.workdir.join("cache").join(self.id());
         fs::create_dir_all(&cache)?;
+        // debootstrap refuses a relative --cache-dir, and the workdir may be given relatively.
+        let cache = std::path::absolute(&cache)?;
         fs::create_dir_all(dest)?;
 
         let components = match self.flavor {
