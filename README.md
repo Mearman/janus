@@ -85,7 +85,8 @@ per-architecture overlay staying on its own volume
 output types for an added architecture: `packages.list` skipping unavailable
 packages, a hybrid ISO gaining a data partition, a loop block device (refused
 without `--yes-erase`) and an installed image with a root per architecture.
-It has so far been run in full only for riscv64 on Ubuntu.
+All four have passed for riscv64 and armhf on Ubuntu and for i386 and loongarch64 on Alpine
+(`DISTRO=alpine KERNEL=linux-lts`); the other distro and architecture pairings have not been run.
 A GUI test that drives a real build through `janus-helper` runs on request:
 `JANUS_REAL_HELPER=... JANUS_REAL_WORKDIR=... cargo test -p janus-gui -- --ignored real_helper`.
 
