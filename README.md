@@ -88,7 +88,7 @@ without `--yes-erase`) and an installed image with a root per architecture.
 All four have passed for riscv64 and armhf on Ubuntu and for i386 and loongarch64 on Alpine
 (`DISTRO=alpine KERNEL=linux-lts`); the other distro and architecture pairings have not been run.
 `scripts/e2e-all-arch.sh` builds one ISO with all six architectures from a single command and boots
-each architecture from it with its own firmware (`DISTRO=alpine KERNEL=linux-lts`; Alpine publishes all six).
+each architecture from it with its own firmware (`DISTRO=alpine KERNEL=linux-lts`; Alpine publishes all six). All six boot from one ISO.
 armhf's QEMU devices sit on virtio-mmio (Alpine's armv7 kernel has no generic PCI host driver); armhf passes
 `scripts/e2e-arch.sh` on both Ubuntu and Alpine.
 A GUI test that drives a real build through `janus-helper` runs on request:
