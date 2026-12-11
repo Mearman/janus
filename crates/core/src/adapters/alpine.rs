@@ -455,33 +455,44 @@ mod tests {
     }
 }
 
-/// The host's CA bundle placed in a root for the duration of a step, then removed
-/// again unless the root already had its own, so no host CA ends up in the image.
-struct HostCa(Option<PathBuf>);
+/// The host's CA bundle placed in a root for the duration of a step. The root's own
+/// bundle, if any, is set aside and put back afterwards, so no host CA ends up in the image.
+struct HostCa {
+    dest: PathBuf,
+    saved: Option<PathBuf>,
+    placed: bool,
+}
 
 impl HostCa {
     fn lend(rootfs: &Path) -> Self {
         let dest = rootfs.join("etc/ssl/certs/ca-certificates.crt");
-        if dest.exists() {
-            return HostCa(None);
-        }
         let src = std::env::var_os("SSL_CERT_FILE")
             .map(PathBuf::from)
             .filter(|p| p.is_file())
             .unwrap_or_else(|| PathBuf::from("/etc/ssl/certs/ca-certificates.crt"));
-        let placed = dest
-            .parent()
-            .map(|d| std::fs::create_dir_all(d).is_ok())
-            .unwrap_or(false)
-            && std::fs::copy(&src, &dest).is_ok();
-        HostCa(placed.then_some(dest))
+        let mut me = HostCa { dest, saved: None, placed: false };
+        if !src.is_file() || me.dest.parent().map(fs::create_dir_all).transpose().is_err() {
+            return me;
+        }
+        if me.dest.exists() {
+            let saved = me.dest.with_extension("crt.janus-orig");
+            if fs::rename(&me.dest, &saved).is_err() {
+                return me;
+            }
+            me.saved = Some(saved);
+        }
+        me.placed = fs::copy(&src, &me.dest).is_ok();
+        me
     }
 }
 
 impl Drop for HostCa {
     fn drop(&mut self) {
-        if let Some(p) = &self.0 {
-            let _ = std::fs::remove_file(p);
+        if self.placed {
+            let _ = fs::remove_file(&self.dest);
+        }
+        if let Some(saved) = &self.saved {
+            let _ = fs::rename(saved, &self.dest);
         }
     }
 }
