@@ -69,14 +69,15 @@ pub fn assign_offsets(parts: &mut [Part]) -> u64 {
     off + 1
 }
 
-/// The `sfdisk` script describing `parts`.
+/// The `sfdisk` script describing `parts`. Sizes are in MiB, not sectors, so
+/// the table is right on drives with 4096-byte sectors too.
 pub fn sfdisk_script(parts: &[Part]) -> String {
     let mut s = String::from("label: gpt\n");
     for p in parts {
         s.push_str(&format!(
-            "start={}, size={}, type={}, name=\"{}\"\n",
-            p.offset_mib * MIB / 512,
-            p.size_mib * MIB / 512,
+            "start={}MiB, size={}MiB, type={}, name=\"{}\"\n",
+            p.offset_mib,
+            p.size_mib,
             p.guid,
             p.name
         ));
@@ -294,13 +295,13 @@ mod tests {
     }
 
     #[test]
-    fn sfdisk_script_uses_sectors_and_guids() {
+    fn sfdisk_script_uses_mib_so_any_sector_size_works() {
         let mut parts = vec![p("ESP", 40)];
         parts[0].guid = ESP_GUID;
         assign_offsets(&mut parts);
         let s = sfdisk_script(&parts);
         assert!(s.starts_with("label: gpt"));
-        assert!(s.contains("start=2048, size=81920"));
+        assert!(s.contains("start=1MiB, size=40MiB"));
         assert!(s.contains(ESP_GUID));
         assert!(s.contains("name=\"ESP\""));
     }
