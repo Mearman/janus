@@ -9,7 +9,13 @@ cd "$(dirname "$0")/.."
 JANUS=${JANUS:-target/release/janus}
 WORK=${WORK:-janus-work}
 DISTRO=${DISTRO:-ubuntu}   # ubuntu | debian | alpine
-if [ "$DISTRO" = alpine ]; then KERNEL=${KERNEL:-linux-virt}; else KERNEL=${KERNEL:-linux-image-virtual}; fi
+# Debian names its kernel package per architecture, so the adapter's own choice is used unless KERNEL is set.
+case "$DISTRO" in
+  alpine) KERNEL=${KERNEL:-linux-virt} ;;
+  debian) KERNEL=${KERNEL:-} ;;
+  *) KERNEL=${KERNEL:-linux-image-virtual} ;;
+esac
+KERNEL_ARGS=(${KERNEL:+--kernel-package "$KERNEL"})
 TIMEOUT=${TIMEOUT:-570}
 mkdir -p "$WORK/out"
 fail=0
@@ -19,7 +25,7 @@ check() { # name, log, pattern
 }
 
 build() { # mode
-  "$JANUS" build --distro "$DISTRO" --kernel-package "$KERNEL" --selftest --persistence "$1" \
+  "$JANUS" build --distro "$DISTRO" "${KERNEL_ARGS[@]}" --selftest --persistence "$1" \
     --iso "$WORK/out/$1.iso" --workdir "$WORK" "${@:2}" >/dev/null
 }
 
@@ -97,7 +103,7 @@ part_cat() { # img n path
 scenario_image() {
   echo "== disk image, full persistence: one GPT disk boots both architectures"
   local img="$WORK/out/full.img"
-  "$JANUS" build --distro "$DISTRO" --kernel-package "$KERNEL" --selftest --persistence full \
+  "$JANUS" build --distro "$DISTRO" "${KERNEL_ARGS[@]}" --selftest --persistence full \
     --image "$img" --size-mib 2048 --workdir "$WORK" >/dev/null
   check "image has 5 partitions" <(sfdisk -d "$img") 'full.img5'
   boot_disk amd64 "$WORK/img-amd64.log" "$img"
@@ -121,7 +127,7 @@ scenario_image() {
 scenario_installed() {
   echo "== installed: a writable root per architecture + shared /home"
   local img="$WORK/out/installed.img"
-  "$JANUS" build --distro "$DISTRO" --kernel-package "$KERNEL" --selftest --persistence installed \
+  "$JANUS" build --distro "$DISTRO" "${KERNEL_ARGS[@]}" --selftest --persistence installed \
     --image "$img" --size-mib 5120 --workdir "$WORK" >/dev/null
   boot_disk amd64 "$WORK/inst-amd64.log" "$img"
   check "amd64 boots from root-amd64" "$WORK/inst-amd64.log" "root=LABEL=root-amd64"

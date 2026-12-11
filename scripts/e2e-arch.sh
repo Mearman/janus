@@ -11,7 +11,13 @@ ARCH=${1:?usage: $0 <arch>}
 JANUS=${JANUS:-target/release/janus}
 WORK=${WORK:-janus-work}
 DISTRO=${DISTRO:-ubuntu}
-if [ "$DISTRO" = alpine ]; then KERNEL=${KERNEL:-linux-virt}; else KERNEL=${KERNEL:-linux-image-virtual}; fi
+# Debian names its kernel package per architecture, so the adapter's own choice is used unless KERNEL is set.
+case "$DISTRO" in
+  alpine) KERNEL=${KERNEL:-linux-virt} ;;
+  debian) KERNEL=${KERNEL:-} ;;
+  *) KERNEL=${KERNEL:-linux-image-virtual} ;;
+esac
+KERNEL_ARGS=(${KERNEL:+--kernel-package "$KERNEL"})
 TIMEOUT=${TIMEOUT:-1700}
 mkdir -p "$WORK/out"
 fail=0
@@ -34,7 +40,7 @@ boot() { # iso arch log [disks...]
   "$JANUS" test-boot --iso "$iso" --arch "$arch" "${args[@]}" --timeout "$TIMEOUT" --log "$log" >/dev/null 2>&1 || true
 }
 build() { # mode iso
-  "$JANUS" build --distro "$DISTRO" --arch "amd64,$ARCH" --kernel-package "$KERNEL" --selftest \
+  "$JANUS" build --distro "$DISTRO" --arch "amd64,$ARCH" "${KERNEL_ARGS[@]}" --selftest \
     --persistence "$1" --iso "$2" --workdir "$WORK" >/dev/null
 }
 
