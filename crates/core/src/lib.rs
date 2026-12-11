@@ -6,6 +6,7 @@
 pub mod adapter;
 pub mod adapters;
 pub mod arch;
+pub mod build;
 pub mod chroot;
 pub mod device;
 pub mod event;
