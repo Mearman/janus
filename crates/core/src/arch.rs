@@ -186,7 +186,8 @@ pub const INFO: [ArchInfo; 6] = [
         debian_kernel: "linux-image-riscv64",
         qemu: QemuInfo {
             binary: "qemu-system-riscv64",
-            machine: "virt",
+            // ACPI makes edk2 withhold the device tree, which this kernel needs.
+            machine: "virt,acpi=off",
             cpu: "rv64",
             scsi_cdrom: true,
             code: &["/usr/share/qemu-efi-riscv64/RISCV_VIRT_CODE.fd", "/usr/share/edk2/riscv/RISCV_VIRT_CODE.fd"],
