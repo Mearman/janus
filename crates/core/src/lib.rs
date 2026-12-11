@@ -13,6 +13,7 @@ pub mod event;
 pub mod host;
 pub mod layout;
 pub mod persist;
+pub mod qemu;
 pub mod runner;
 pub mod spec;
 pub mod target;
