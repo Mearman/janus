@@ -1,8 +1,18 @@
 [package]
-name = "janus-core"
+name = "janusboot-core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+authors.workspace = true
+description = "Compose Linux systems for several CPU architectures and write them to one bootable ISO, disk image or device."
+readme = "README.md"
+
+[lib]
+name = "janus_core"
 
 [dependencies]
 anyhow.workspace = true

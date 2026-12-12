@@ -1,11 +1,22 @@
 [package]
-name = "janus"
+name = "janusboot"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+authors.workspace = true
+description = "Command-line tool (installs as `janus`) that builds one bootable medium for amd64, arm64, armhf, i386, riscv64 and loongarch64."
+readme = "../../README.md"
+
+[[bin]]
+name = "janus"
+path = "src/main.rs"
 
 [dependencies]
-janus-core = { path = "../core" }
+janus-core = { package = "janusboot-core", path = "../core", version = "=0.1.0" }
 anyhow.workspace = true
 clap.workspace = true
 serde_json.workspace = true

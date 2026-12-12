@@ -1,15 +1,22 @@
 [package]
-name = "janus-gui"
+name = "janusboot-gui"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+authors.workspace = true
+description = "Desktop GUI for building janus multi-architecture bootable media."
+readme = "../../README.md"
 
 [[bin]]
 name = "janus-gui"
 path = "src/main.rs"
 
 [dependencies]
-janus-core = { path = "../core" }
+janus-core = { package = "janusboot-core", path = "../core", version = "=0.1.0" }
 # GPUI's API is not stable between releases: pin the exact version and keep
 # every use of it inside this crate.
 gpui = "=0.3.0"
