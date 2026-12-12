@@ -22,7 +22,7 @@ fn fingerprint(
     arch: Arch,
 ) -> String {
     format!(
-        "{adapter_id}|{adapter_key}|{suite}|{arch}|{:?}|{:?}|{:?}|selftest={}|v1",
+        "{adapter_id}|{adapter_key}|{suite}|{arch}|{:?}|{:?}|{:?}|selftest={}|v2",
         spec.packages, spec.kernel_package, spec.mirror, spec.selftest
     )
 }
@@ -77,12 +77,12 @@ pub fn build(runner: &dyn Runner, rep: &dyn Reporter, spec: &BuildSpec) -> Resul
             // The expensive base is cached; the light live configuration is
             // idempotent and re-applied so changes to it take effect.
             adapter.configure_live(&ctx, arch, &rootfs)?;
-            let modules = rootfs.join("usr/lib/grub").join(arch.grub_platform());
-            BootArtifacts {
-                kernel: bootdir.join("vmlinuz"),
-                initrd: bootdir.join("initrd.img"),
-                grub_modules: modules,
-            }
+            BootArtifacts::from_rootfs(
+                &rootfs,
+                arch,
+                bootdir.join("vmlinuz"),
+                bootdir.join("initrd.img"),
+            )?
         } else {
             let _ = fs::remove_file(&marker);
             if rootfs.exists() {

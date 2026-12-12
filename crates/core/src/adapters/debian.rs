@@ -170,6 +170,9 @@ impl OsAdapter for DebianFamily {
         ];
         pkgs.push(&kernel);
         pkgs.push(&grub);
+        if arch.info().bios {
+            pkgs.push("grub-pc-bin");
+        }
         ch.run("apt-get", &pkgs)?;
         Ok(())
     }
@@ -307,19 +310,7 @@ impl OsAdapter for DebianFamily {
         fs::copy(&kernel_src, &kernel)?;
         fs::copy(&initrd_src, &initrd)?;
 
-        let modules = rootfs.join("usr/lib/grub").join(arch.grub_platform());
-        if !modules.is_dir() {
-            bail!(
-                "GRUB modules for {} missing at {}",
-                arch.grub_platform(),
-                modules.display()
-            );
-        }
-        Ok(BootArtifacts {
-            kernel,
-            initrd,
-            grub_modules: modules,
-        })
+        BootArtifacts::from_rootfs(rootfs, arch, kernel, initrd)
     }
 
     // Debian 12's 6.1 arm64 kernel hangs before its first message under QEMU's `max` CPU, and boots under a fixed Cortex-A72.
