@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Per-machine MSI for the janus command-line tool. The release job passes
+     -d Version=<x.y.z> -d Binary=<path to janus.exe> -d Arch=<x64|arm64>. -->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="janus" Manufacturer="Joseph Mearman" Version="$(Version)"
+           UpgradeCode="6f1f3c3e-8d0a-4d2a-9d3b-5a9a1c4d7e21" Scope="perMachine">
+    <MajorUpgrade DowngradeErrorMessage="A newer version of janus is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="janus">
+        <Component Id="JanusExe" Guid="*">
+          <File Id="janus.exe" Source="$(Binary)" KeyPath="yes" />
+        </Component>
+        <Component Id="JanusPath" Guid="b3b6a4c2-2a55-4c55-8c49-0f6f3a1f9a10">
+          <Environment Id="JanusPathEnv" Name="PATH" Value="[INSTALLFOLDER]" Part="last" Action="set" System="yes" />
+          <CreateFolder />
+        </Component>
+      </Directory>
+    </StandardDirectory>
+    <Feature Id="Main" Title="janus" Level="1">
+      <ComponentRef Id="JanusExe" />
+      <ComponentRef Id="JanusPath" />
+    </Feature>
+  </Package>
+</Wix>
