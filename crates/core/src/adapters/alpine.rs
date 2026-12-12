@@ -5,7 +5,7 @@
 //! Implements the unchanged [`OsAdapter`] trait: nothing in `core` knows about
 //! Alpine.
 
-use crate::adapter::{BootArtifacts, Ctx, OsAdapter, PersistVolume, SyncReport};
+use crate::adapter::{set_mode, BootArtifacts, Ctx, OsAdapter, PersistVolume, SyncReport};
 use crate::arch::Arch;
 use crate::chroot::Chroot;
 use crate::event::Event;
@@ -426,12 +426,6 @@ fn first_with_prefix(dir: &Path, prefix: &str) -> Result<PathBuf> {
     found
         .pop()
         .with_context(|| format!("no {prefix}* in {}", dir.display()))
-}
-
-fn set_mode(p: &Path, mode: u32) -> Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-    fs::set_permissions(p, fs::Permissions::from_mode(mode))?;
-    Ok(())
 }
 
 /// Prints the same markers as the Debian self-test, using only busybox tools.

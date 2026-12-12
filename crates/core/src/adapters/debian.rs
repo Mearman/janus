@@ -1,7 +1,7 @@
 //! Adapter for the Debian family (Debian, Ubuntu): debootstrap + apt +
 //! live-boot for the live system and persistence.
 
-use crate::adapter::{BootArtifacts, Ctx, OsAdapter, PersistVolume, SyncReport};
+use crate::adapter::{set_mode, BootArtifacts, Ctx, OsAdapter, PersistVolume, SyncReport};
 use crate::arch::Arch;
 use crate::chroot::Chroot;
 use crate::event::Event;
@@ -370,12 +370,6 @@ impl OsAdapter for DebianFamily {
 /// Label of the per-architecture persistence volume.
 pub fn arch_label(arch: Arch) -> String {
     format!("persist-{}", arch.deb())
-}
-
-fn set_mode(p: &Path, mode: u32) -> Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-    fs::set_permissions(p, fs::Permissions::from_mode(mode))?;
-    Ok(())
 }
 
 /// Boot-time self-test: prints markers on the console so a harness can check

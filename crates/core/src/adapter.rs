@@ -130,3 +130,15 @@ pub trait OsAdapter: Send + Sync {
 pub fn get(id: &str) -> Result<Box<dyn OsAdapter>> {
     crate::adapters::get(id)
 }
+
+/// Set `mode` (permission bits) on `p`. Permission bits exist only on Unix hosts, which are the only hosts that can build media; elsewhere this does nothing.
+pub fn set_mode(p: &Path, mode: u32) -> Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(p, std::fs::Permissions::from_mode(mode))?;
+    }
+    #[cfg(not(unix))]
+    let _ = (p, mode);
+    Ok(())
+}

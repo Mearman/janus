@@ -8,6 +8,7 @@
 use crate::event::{Event, Reporter};
 use anyhow::{bail, Context, Result};
 use std::io::{BufRead, BufReader};
+#[cfg(unix)]
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -113,6 +114,7 @@ impl LocalRunner {
             .stderr(Stdio::piped())
             .stdin(Stdio::null());
         // Own process group, so a cancel can stop the whole tree (apt -> dpkg -> ...).
+        #[cfg(unix)]
         c.process_group(0);
         for (k, v) in &cmd.env {
             c.env(k, v);
@@ -215,6 +217,7 @@ mod tests {
         assert!(msg.contains("boom"), "{msg}");
     }
 
+    #[cfg(unix)]
     #[test]
     fn cancel_kills_the_whole_process_group_and_skips_new_commands() {
         let flag = Arc::new(AtomicBool::new(false));
