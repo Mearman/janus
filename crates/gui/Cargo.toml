@@ -16,7 +16,7 @@ name = "janus-gui"
 path = "src/main.rs"
 
 [dependencies]
-janus-core = { package = "janusboot-core", path = "../core", version = "=0.1.0" }
+janus-core = { package = "janusboot-core", path = "../core", version = "=0.1.1" }
 # GPUI's API is not stable between releases: pin the exact version and keep
 # every use of it inside this crate.
 gpui = "=0.3.0"
