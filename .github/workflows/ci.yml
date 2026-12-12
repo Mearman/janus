@@ -83,7 +83,7 @@ jobs:
       - name: Host tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwayland-dev libfontconfig-dev xorriso mtools dosfstools squashfs-tools e2fsprogs grub-pc-bin grub-efi-amd64-bin grub-efi-arm64-bin grub-common qemu-system-x86 qemu-system-arm ovmf qemu-efi-aarch64 qemu-utils qemu-user
+          sudo apt-get install -y --no-install-recommends libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwayland-dev libfontconfig-dev xorriso mtools dosfstools squashfs-tools e2fsprogs grub-pc-bin grub-efi-amd64-bin grub-common qemu-system-x86 qemu-system-arm ovmf qemu-efi-aarch64 qemu-utils qemu-user
       - run: cargo build --release -p janusboot
       - name: UEFI boots, amd64 and arm64
         run: sudo env PATH="$PATH" DISTRO=alpine KERNEL=linux-virt JANUS="$PWD/target/release/janus" scripts/e2e.sh none
