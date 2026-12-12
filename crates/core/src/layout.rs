@@ -151,7 +151,7 @@ mod tests {
         assert!(
             both.lines()
                 .filter(|l| l.starts_with("el"))
-                .all(|l| l.starts_with("elif [")),
+                .all(|l| l.starts_with("elif [") || l == "else"),
             "{both}"
         );
         assert!(both.contains("cpuid -l"));
