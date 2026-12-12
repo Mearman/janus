@@ -13,7 +13,7 @@ with optional persistence that is shared across architectures.
 | RISC-V 64 | `riscv64` | `BOOTRISCV64.EFI` | Ubuntu |
 | LoongArch64 | `loongarch64` | `BOOTLOONGARCH64.EFI` | Alpine |
 
-Any subset can share one medium (`--arch amd64,riscv64`). Which distro
+Media boot under UEFI on every architecture. The two x86 architectures (`amd64` and `i386`) also boot under legacy BIOS from the same ISO, raw image or drive: GRUB picks the 64-bit system when the CPU has long mode and the 32-bit one otherwise. arm64, armhf, riscv64 and loongarch64 have no BIOS firmware, so they are UEFI only. Any subset can share one medium (`--arch amd64,riscv64`). Which distro
 publishes which architecture differs: Ubuntu has no i386 or loongarch64 system,
 Debian bookworm has no riscv64, and Alpine's loongarch64 kernel is `linux-lts`. The two-architecture suite (`scripts/e2e.sh all`, amd64 and arm64) passes on Debian bookworm as well as Ubuntu and Alpine; arm64 is booted under a Cortex-A72 model because Debian 12's 6.1 kernel hangs under QEMU's `max` model.
 A build for an architecture the chosen distro does not publish fails before any
@@ -125,6 +125,7 @@ packages, a hybrid ISO gaining a data partition, a loop block device (refused
 without `--yes-erase`) and an installed image with a root per architecture.
 All four have passed for riscv64 and armhf on Ubuntu (armhf also after the virtio-mmio change, on an Ubuntu 26.04 host building the noble suite) and for i386 and loongarch64 on Alpine
 (`DISTRO=alpine KERNEL=linux-lts`); the other distro and architecture pairings have not been run.
+`scripts/e2e-bios.sh` boots an amd64 ISO and raw image and an i386 ISO under SeaBIOS and under UEFI, and boots the ISO written to a drive through its hybrid MBR (`janus test-boot --bios`).
 `scripts/e2e-4kn.sh` writes amd64 media to a 4096-byte-sector loop device and boots it with 4096-byte guest blocks.
 `scripts/e2e-all-arch.sh` builds one ISO with all six architectures from a single command and boots
 each architecture from it with its own firmware (`DISTRO=alpine KERNEL=linux-lts`; Alpine publishes all six). All six boot from one ISO.
