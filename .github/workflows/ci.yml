@@ -1,9 +1,17 @@
 name: ci
 
+# One workflow for checks and releases. A push to main that holds a releasable conventional commit (feat, fix, perf or a breaking change) builds installers and ISOs and publishes a semantic-version release. Run it by hand on any branch with `dry_run` left on to build everything without publishing.
+
 on:
   pull_request:
   push:
     branches: [main]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Build the release artefacts but publish nothing
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -14,6 +22,8 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  NFPM_VERSION: 2.49.2
+  WIX_VERSION: 5.0.2
 
 jobs:
   check:
@@ -31,3 +41,210 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
+      - name: Release scripts
+        run: python3 -m unittest discover -s scripts/release -q
+
+  # Decide whether the commits on main since the last tag call for a release, and which version.
+  plan:
+    needs: check
+    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      released: ${{ steps.next.outputs.released }}
+      version: ${{ steps.next.outputs.version }}
+      tag: ${{ steps.next.outputs.tag }}
+      publish: ${{ github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && !inputs.dry_run && github.ref == 'refs/heads/main') }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - id: next
+        run: python3 scripts/release/semver.py next --notes notes.md | tee -a "$GITHUB_OUTPUT"
+      - if: steps.next.outputs.released == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: notes
+          path: notes.md
+
+  # Binaries and installers for every platform.
+  build:
+    needs: plan
+    if: needs.plan.outputs.released == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: x86_64-unknown-linux-gnu, os: ubuntu-22.04, kind: linux, nfpm_arch: amd64 }
+          - { target: aarch64-unknown-linux-gnu, os: ubuntu-22.04-arm, kind: linux, nfpm_arch: arm64 }
+          - { target: x86_64-apple-darwin, os: macos-15-intel, kind: macos }
+          - { target: aarch64-apple-darwin, os: macos-latest, kind: macos }
+          - { target: x86_64-pc-windows-msvc, os: windows-latest, kind: windows, wix_arch: x64 }
+          - { target: aarch64-pc-windows-msvc, os: windows-11-arm, kind: windows, wix_arch: arm64 }
+    runs-on: ${{ matrix.os }}
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: release-${{ matrix.target }}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: Set the release version
+        shell: bash
+        run: python scripts/release/set-version.py "$VERSION"
+      - name: Install system libraries
+        if: matrix.kind == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwayland-dev libfontconfig-dev
+      - name: Build
+        shell: bash
+        run: |
+          if [ "${{ matrix.kind }}" = linux ]; then
+            cargo build --release -p janusboot -p janusboot-helper -p janusboot-gui
+          else
+            cargo build --release -p janusboot
+          fi
+      - name: Archive
+        shell: bash
+        run: |
+          mkdir -p dist "stage/janus-$TARGET"
+          ext=""; [ "${{ matrix.kind }}" = windows ] && ext=".exe"
+          cp "target/release/janus$ext" "stage/janus-$TARGET/"
+          if [ "${{ matrix.kind }}" = linux ]; then
+            cp target/release/janus-helper target/release/janus-gui "stage/janus-$TARGET/"
+          fi
+          cp LICENSE-MIT LICENSE-APACHE README.md "stage/janus-$TARGET/"
+          if [ "${{ matrix.kind }}" = windows ]; then
+            (cd stage && 7z a -tzip "../dist/janus-$TARGET.zip" "janus-$TARGET" >/dev/null)
+            name="janus-$TARGET.zip"
+          else
+            tar -czf "dist/janus-$TARGET.tar.gz" -C stage "janus-$TARGET"
+            name="janus-$TARGET.tar.gz"
+          fi
+          (cd dist && if command -v sha256sum >/dev/null; then sha256sum "$name"; else shasum -a 256 "$name"; fi > "$name.sha256")
+      - name: Linux packages (deb, rpm)
+        if: matrix.kind == 'linux'
+        run: |
+          base="https://github.com/goreleaser/nfpm/releases/download/v$NFPM_VERSION"
+          arch=$([ "$(uname -m)" = aarch64 ] && echo arm64 || echo x86_64)
+          file="nfpm_${NFPM_VERSION}_Linux_${arch}.tar.gz"
+          curl -fsSL "$base/$file" -o "$file"
+          curl -fsSL "$base/checksums.txt" | grep " $file\$" | sha256sum -c -
+          tar -xzf "$file" nfpm
+          export NFPM_ARCH=${{ matrix.nfpm_arch }} STAGE="$PWD/stage/janus-$TARGET"
+          ./nfpm package --config packaging/nfpm.yaml --packager deb --target "dist/janus_${VERSION}_${NFPM_ARCH}.deb"
+          ./nfpm package --config packaging/nfpm.yaml --packager rpm --target "dist/janus-${VERSION}.$(uname -m).rpm"
+      - name: macOS installer package
+        if: matrix.kind == 'macos'
+        run: |
+          mkdir -p pkgroot/bin
+          cp "stage/janus-$TARGET/janus" pkgroot/bin/
+          pkgbuild --root pkgroot --identifier uk.co.mearman.janus --version "$VERSION" --install-location /usr/local "dist/janus-$TARGET.pkg"
+      - name: Windows installer (MSI)
+        if: matrix.kind == 'windows'
+        shell: pwsh
+        run: |
+          dotnet tool install --global wix --version $env:WIX_VERSION
+          wix build -arch ${{ matrix.wix_arch }} -d Version=$env:VERSION -d Binary="stage\janus-$env:TARGET\janus.exe" -o "dist\janus-$env:TARGET.msi" packaging\windows\janus.wxs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-${{ matrix.target }}
+          path: dist/*
+
+  # Prebuilt ISOs. Alpine publishes all six architectures, so one ISO boots every machine the project supports.
+  isos:
+    needs: plan
+    if: needs.plan.outputs.released == 'true'
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: isos
+      - name: Host tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xorriso mtools dosfstools squashfs-tools e2fsprogs grub-pc-bin grub-efi-amd64-bin grub-common qemu-user-static binfmt-support
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - run: python scripts/release/set-version.py "$VERSION"
+      - run: cargo build --release -p janusboot
+      - name: Build the ISOs
+        run: |
+          mkdir -p dist work
+          sudo ./target/release/janus build --distro alpine --kernel-package linux-lts --arch amd64,arm64,armhf,i386,riscv64,loongarch64 --iso dist/janus-alpine-all-architectures.iso --workdir work/all
+          sudo ./target/release/janus build --distro alpine --kernel-package linux-lts --arch amd64,i386 --iso dist/janus-alpine-x86.iso --workdir work/x86
+          sudo chown -R "$USER" dist
+          (cd dist && sha256sum *.iso > ISO.sha256)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-isos
+          path: dist/*
+
+  # Tag, release, update the tap and bucket, and publish the crates.
+  release:
+    needs: [plan, build, isos]
+    if: needs.plan.outputs.publish == 'true' && needs.plan.outputs.released == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: release
+      cancel-in-progress: false
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      TAG: ${{ needs.plan.outputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      # Everything was built from this commit. If main has moved on, the newer push releases it instead.
+      - id: guard
+        run: |
+          git fetch -q origin main
+          if [ "$(git rev-parse origin/main)" = "$GITHUB_SHA" ]; then echo ok=true >> "$GITHUB_OUTPUT"; else echo "main moved on; skipping"; echo ok=false >> "$GITHUB_OUTPUT"; fi
+      - if: steps.guard.outputs.ok == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: artefacts
+      - if: steps.guard.outputs.ok == 'true'
+        name: Libraries for packaging the crates
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwayland-dev libfontconfig-dev
+      - if: steps.guard.outputs.ok == 'true'
+        name: Commit the release
+        run: |
+          mkdir -p dist
+          find artefacts -type f ! -name notes.md -exec cp {} dist/ \;
+          cp scripts/release/install.sh scripts/release/install.ps1 dist/
+          (cd dist && sha256sum * > ../SHA256SUMS && mv ../SHA256SUMS .)
+          python3 scripts/release/set-version.py "$VERSION"
+          python3 scripts/release/render-packaging.py "$VERSION" dist
+          cargo update --workspace
+          git config user.name "Joseph Mearman"
+          git config user.email "joseph@mearman.co.uk"
+          git add Cargo.toml Cargo.lock crates/*/Cargo.toml Formula/janus.rb bucket/janus.json
+          git commit -m "chore(release): $TAG"
+          git tag "$TAG"
+          git push origin HEAD:main "$TAG"
+      - if: steps.guard.outputs.ok == 'true'
+        name: GitHub release
+        run: gh release create "$TAG" dist/* --title "$TAG" --notes-file artefacts/notes/notes.md --verify-tag
+      - if: steps.guard.outputs.ok == 'true'
+        name: Publish the crates
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: |
+          if [ -z "$CARGO_REGISTRY_TOKEN" ]; then echo "::warning::CARGO_REGISTRY_TOKEN is not set, so the crates were not published"; exit 0; fi
+          for crate in janusboot-core janusboot-helper janusboot janusboot-gui; do
+            cargo publish -p "$crate"
+          done
