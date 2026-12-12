@@ -6,6 +6,12 @@ members = ["crates/core", "crates/cli", "crates/helper", "crates/gui"]
 version = "0.1.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
+repository = "https://github.com/Mearman/janus"
+homepage = "https://github.com/Mearman/janus"
+readme = "README.md"
+keywords = ["bootable", "iso", "uefi", "multiarch", "live-usb"]
+categories = ["command-line-utilities", "os"]
+authors = ["Joseph Mearman <joseph@mearman.co.uk>"]
 
 [workspace.dependencies]
 anyhow = "1"
