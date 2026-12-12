@@ -6,12 +6,12 @@
   "architecture": {
     "64bit": {
       "url": "https://github.com/Mearman/janus/releases/download/v0.1.0/janus-x86_64-pc-windows-msvc.zip",
-      "hash": "fa24625e8c1408603f25d0229256ae5268e4e1ecd3cb5d8b9afe9cb015c05028",
+      "hash": "d04ea281c7bed8b068405af7d67429e04966dd91432ff3e5f29a65ae130eed34",
       "extract_dir": "janus-x86_64-pc-windows-msvc"
     },
     "arm64": {
       "url": "https://github.com/Mearman/janus/releases/download/v0.1.0/janus-aarch64-pc-windows-msvc.zip",
-      "hash": "22b714db71297b0a2a470440a50db8c886614827658121a7ecde7b06223e661f",
+      "hash": "90ecb42a12410b9f7174fcbd97b7acd1b24816a306c91815f8fb6a2e1f3a35fe",
       "extract_dir": "janus-aarch64-pc-windows-msvc"
     }
   },

@@ -7,22 +7,22 @@ class Janus < Formula
   on_macos do
     on_intel do
       url "https://github.com/Mearman/janus/releases/download/v0.1.0/janus-x86_64-apple-darwin.tar.gz"
-      sha256 "ec9475b31e0fed0c4748cbfe8e94f9166b5bd98f7bbe5134a5049ec99c7f0e6e"
+      sha256 "aa306d9cc2746da7f6eb658941fbd9d08c7389253b125cf973006ae1fd04f1cd"
     end
     on_arm do
       url "https://github.com/Mearman/janus/releases/download/v0.1.0/janus-aarch64-apple-darwin.tar.gz"
-      sha256 "6e2a8df49ea09691c1705d3bbadcbcad4dc8ab9736014d86e742721e1b002684"
+      sha256 "911d3d4fe84d821416fba6e3856d00eabe3ee5147300bfb7b8857995968d579c"
     end
   end
 
   on_linux do
     on_intel do
       url "https://github.com/Mearman/janus/releases/download/v0.1.0/janus-x86_64-unknown-linux-gnu.tar.gz"
-      sha256 "5690512bb6acad294d6c2f452bdae96fcb51638c7f77b094405c118b4c4d2aa1"
+      sha256 "63cac654b8bd8f84f35c5ad6e1d3cd989c17b8551f205e93118138a2c88339a6"
     end
     on_arm do
       url "https://github.com/Mearman/janus/releases/download/v0.1.0/janus-aarch64-unknown-linux-gnu.tar.gz"
-      sha256 "06e7c667d09a6657745c8d7a0f10b015212937031762a053b1996687f2676cfa"
+      sha256 "d47039648a54690d1c74791b287a7db42c2c0e21399f12a2067d8e9e815d76ed"
     end
   end
 
