@@ -157,10 +157,15 @@ jobs:
           name: dist-${{ matrix.target }}
           path: dist/*
 
-  # Prebuilt ISOs. Alpine publishes all six architectures, so one ISO boots every machine the project supports.
+  # Prebuilt ISOs, one per architecture: GitHub caps a release asset at 2 GiB, which a medium holding every architecture exceeds.
+  # Anyone wanting several architectures on one medium builds it with `janus build --arch a,b`.
   isos:
     needs: plan
     if: needs.plan.outputs.released == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64, armhf, i386, riscv64, loongarch64]
     runs-on: ubuntu-latest
     env:
       VERSION: ${{ needs.plan.outputs.version }}
@@ -178,17 +183,17 @@ jobs:
           python-version: '3.13'
       - run: python scripts/release/set-version.py "$VERSION"
       - run: cargo build --release -p janusboot
-      - name: Build the ISOs
+      - name: Build the ISO
         run: |
           mkdir -p dist work
-          sudo ./target/release/janus build --distro alpine --kernel-package linux-lts --arch amd64,arm64,armhf,i386,riscv64,loongarch64 --iso dist/janus-alpine-all-architectures.iso --workdir work/all
-          sudo ./target/release/janus build --distro alpine --kernel-package linux-lts --arch amd64,i386 --iso dist/janus-alpine-x86.iso --workdir work/x86
+          sudo ./target/release/janus build --distro alpine --kernel-package linux-lts --arch "${{ matrix.arch }}" --iso "dist/janus-alpine-${{ matrix.arch }}.iso" --workdir work
           sudo chown -R "$USER" dist
-          (cd dist && sha256sum *.iso > ISO.sha256)
+          ls -l dist
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: dist-isos
+          name: dist-iso-${{ matrix.arch }}
           path: dist/*
+          compression-level: 0
 
   # Tag, release, update the tap and bucket, and publish the crates.
   release:
@@ -238,11 +243,11 @@ jobs:
           git config user.email "joseph@mearman.co.uk"
           git add Cargo.toml Cargo.lock crates/*/Cargo.toml Formula/janus.rb bucket/janus.json
           git commit -m "chore(release): $TAG"
-          git tag "$TAG"
-          git push origin HEAD:main "$TAG"
+          git push origin HEAD:main
       - if: steps.guard.outputs.ok == 'true'
         name: GitHub release
-        run: gh release create "$TAG" dist/* --title "$TAG" --notes-file artefacts/notes/notes.md --verify-tag
+        # Creating the release creates its tag at the release commit, so a failure here leaves no tag without a release.
+        run: gh release create "$TAG" dist/* --title "$TAG" --notes-file artefacts/notes/notes.md --target "$(git rev-parse HEAD)"
 
   # Publish the crates with crates.io trusted publishing: a short-lived token minted from this run's OIDC identity,
   # so no registry secret is stored. crates.io only accepts a trusted publisher for a crate that already exists,
