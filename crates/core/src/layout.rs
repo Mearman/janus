@@ -55,20 +55,34 @@ pub fn grub_cfg(
             x86.join(" -o ")
         ));
     }
-    let mut first = true;
-    for (arch, _) in archs {
+    let entry = |arch: Arch| {
         let dir = arch.live_dir();
         let cmd = if spec.persistence == crate::spec::Persistence::Installed {
-            adapter.installed_cmdline(*arch, &crate::adapter::root_label(*arch))
+            adapter.installed_cmdline(arch, &crate::adapter::root_label(arch))
         } else {
-            adapter.live_cmdline(*arch, &dir, spec.persistence)
+            adapter.live_cmdline(arch, &dir, spec.persistence)
         };
-        s.push_str(&format!(
-            "{}if [ \"$grub_cpu\" = \"{}\" ]; then\n  menuentry \"{} system ({})\" {{\n    linux /{dir}/vmlinuz {cmd}\n    initrd /{dir}/initrd.img\n  }}\n",
-            if first { "" } else { "el" },
-            arch.grub_cpu(),
+        format!(
+            "  menuentry \"{} system ({})\" {{\n    linux /{dir}/vmlinuz {cmd}\n    initrd /{dir}/initrd.img\n  }}\n",
             if spec.persistence == crate::spec::Persistence::Installed { "Installed" } else { "Live" },
             arch.deb(),
+        )
+    };
+    // Legacy BIOS reports `$grub_cpu` as i386 whatever the processor, so a 64-bit system is chosen by asking the CPU for long mode.
+    let bios_amd64 = archs.iter().any(|(a, _)| *a == Arch::Amd64);
+    if bios_amd64 {
+        s.push_str("if [ \"$grub_platform\" = \"pc\" ]; then\n  insmod cpuid\nfi\n");
+        s.push_str("if [ \"$grub_platform\" = \"pc\" ] && cpuid -l; then\n");
+        s.push_str(&entry(Arch::Amd64));
+        s.push_str("el");
+    }
+    let mut first = !bios_amd64;
+    for (arch, _) in archs {
+        s.push_str(&format!(
+            "{}if [ \"$grub_cpu\" = \"{}\" ]; then\n{}",
+            if first { "" } else { "el" },
+            arch.grub_cpu(),
+            entry(*arch),
         ));
         first = false;
     }
@@ -88,6 +102,7 @@ mod tests {
             kernel: PathBuf::new(),
             initrd: PathBuf::new(),
             grub_modules: PathBuf::new(),
+            bios_modules: None,
         }
     }
 

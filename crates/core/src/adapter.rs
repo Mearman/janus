@@ -23,6 +23,40 @@ pub struct BootArtifacts {
     /// Directory containing GRUB modules for this architecture's EFI platform
     /// (`<dir>` such that `<dir>/*.mod` exist), for `grub-mkstandalone -d`.
     pub grub_modules: PathBuf,
+    /// GRUB's `i386-pc` modules, present exactly when the architecture can boot through legacy BIOS.
+    pub bios_modules: Option<PathBuf>,
+}
+
+impl BootArtifacts {
+    /// Locate the GRUB module directories a prepared `rootfs` must hold for `arch`.
+    ///
+    /// Fails when the EFI modules, or the `i386-pc` modules for a BIOS-capable architecture, are missing.
+    pub fn from_rootfs(
+        rootfs: &Path,
+        arch: Arch,
+        kernel: PathBuf,
+        initrd: PathBuf,
+    ) -> Result<Self> {
+        let find = |platform: &str| -> Result<PathBuf> {
+            let dir = rootfs.join("usr/lib/grub").join(platform);
+            anyhow::ensure!(
+                dir.is_dir(),
+                "GRUB modules for {platform} missing at {}",
+                dir.display()
+            );
+            Ok(dir)
+        };
+        Ok(Self {
+            kernel,
+            initrd,
+            grub_modules: find(arch.grub_platform())?,
+            bios_modules: if arch.info().bios {
+                Some(find(crate::arch::BIOS_GRUB_PLATFORM)?)
+            } else {
+                None
+            },
+        })
+    }
 }
 
 /// A labelled volume the boot process looks for to find persistent data.

@@ -71,6 +71,8 @@ pub struct ArchInfo {
     pub grub_package: &'static str,
     /// Whether GRUB's `serial` command works (x86 ports only).
     pub grub_serial: bool,
+    /// Whether machines of this architecture can boot through legacy PC BIOS (x86 only), which needs GRUB's `i386-pc` modules.
+    pub bios: bool,
     /// Kernel console that QEMU's default serial port appears as.
     pub serial_console: &'static str,
     /// Kernel metapackage on plain Debian.
@@ -78,6 +80,9 @@ pub struct ArchInfo {
     pub qemu: QemuInfo,
     pub binfmt: BinfmtInfo,
 }
+
+/// GRUB platform directory for legacy PC BIOS, shared by amd64 and i386.
+pub const BIOS_GRUB_PLATFORM: &str = "i386-pc";
 
 const OVMF: &[&str] = &[
     "/usr/share/OVMF/OVMF_CODE_4M.fd",
@@ -103,6 +108,7 @@ pub const INFO: [ArchInfo; 6] = [
         grub_cpu: "x86_64",
         grub_package: "grub-efi-amd64-bin",
         grub_serial: true,
+        bios: true,
         serial_console: "ttyS0",
         debian_kernel: "linux-image-amd64",
         qemu: QemuInfo {
@@ -135,6 +141,7 @@ pub const INFO: [ArchInfo; 6] = [
         grub_cpu: "arm64",
         grub_package: "grub-efi-arm64-bin",
         grub_serial: false,
+        bios: false,
         serial_console: "ttyAMA0",
         debian_kernel: "linux-image-arm64",
         qemu: QemuInfo {
@@ -173,6 +180,7 @@ pub const INFO: [ArchInfo; 6] = [
         grub_cpu: "arm",
         grub_package: "grub-efi-arm-bin",
         grub_serial: false,
+        bios: false,
         serial_console: "ttyAMA0",
         debian_kernel: "linux-image-armmp",
         qemu: QemuInfo {
@@ -211,6 +219,7 @@ pub const INFO: [ArchInfo; 6] = [
         grub_cpu: "i386",
         grub_package: "grub-efi-ia32-bin",
         grub_serial: true,
+        bios: true,
         serial_console: "ttyS0",
         debian_kernel: "linux-image-686-pae",
         qemu: QemuInfo {
@@ -246,6 +255,7 @@ pub const INFO: [ArchInfo; 6] = [
         grub_cpu: "riscv64",
         grub_package: "grub-efi-riscv64-bin",
         grub_serial: false,
+        bios: false,
         serial_console: "ttyS0",
         debian_kernel: "linux-image-riscv64",
         qemu: QemuInfo {
@@ -285,6 +295,7 @@ pub const INFO: [ArchInfo; 6] = [
         grub_cpu: "loongarch64",
         grub_package: "grub-efi-loong64-bin",
         grub_serial: false,
+        bios: false,
         serial_console: "ttyS0",
         debian_kernel: "linux-image-loong64",
         qemu: QemuInfo {
