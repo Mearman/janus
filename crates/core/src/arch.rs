@@ -311,8 +311,17 @@ pub const INFO: [ArchInfo; 6] = [
 ];
 
 impl BinfmtInfo {
-    /// The `binfmt_misc` register string for this interpreter.
-    pub fn register_string(&self) -> String {
+    /// Paths the static interpreter may have, in order of preference: Debian's `qemu-user-static`
+    /// names it `qemu-<arch>-static`, Ubuntu's `qemu-user` (26.04 onwards) `qemu-<arch>`.
+    pub fn interpreter_candidates(&self) -> [&'static str; 2] {
+        [
+            self.interpreter,
+            self.interpreter.trim_end_matches("-static"),
+        ]
+    }
+
+    /// The `binfmt_misc` register string for `interpreter`, one of [`Self::interpreter_candidates`].
+    pub fn register_string(&self, interpreter: &str) -> String {
         let mut magic = String::from(r"\x7fELF");
         magic.push_str(&format!(r"\x{:02x}\x01\x01", self.elf_class));
         magic.push_str(&r"\x00".repeat(9));
@@ -323,7 +332,7 @@ impl BinfmtInfo {
         ));
         let mask =
             r"\xff\xff\xff\xff\xff\xff\xff\x00\xff\xff\xff\xff\xff\xff\xff\xff\xfe\xff\xff\xff";
-        format!(":{}:M::{magic}:{mask}:{}:F", self.name, self.interpreter)
+        format!(":{}:M::{magic}:{mask}:{interpreter}:F", self.name)
     }
 }
 
@@ -478,8 +487,17 @@ mod tests {
     }
 
     #[test]
+    fn interpreter_is_found_under_either_package_name() {
+        let c = Arch::Arm64.info().binfmt.interpreter_candidates();
+        assert_eq!(c, ["/usr/bin/qemu-aarch64-static", "/usr/bin/qemu-aarch64"]);
+    }
+
+    #[test]
     fn binfmt_string_matches_the_known_aarch64_entry() {
-        let s = Arch::Arm64.info().binfmt.register_string();
+        let s = Arch::Arm64
+            .info()
+            .binfmt
+            .register_string("/usr/bin/qemu-aarch64-static");
         assert_eq!(
             s,
             r":qemu-aarch64:M::\x7fELF\x02\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\xb7\x00:\xff\xff\xff\xff\xff\xff\xff\x00\xff\xff\xff\xff\xff\xff\xff\xff\xfe\xff\xff\xff:/usr/bin/qemu-aarch64-static:F"
