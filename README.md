@@ -74,6 +74,8 @@ Also needed: `qemu-system-misc` (riscv64, loongarch64), `qemu-system-arm`, `qemu
 
 ## Testing
 
+CI (`.github/workflows/ci.yml`) runs on every pull request and push to main: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace`. It does not run the QEMU end-to-end scripts below, which need root, firmware and fleet hosts, so those are run by hand.
+
 `cargo test` runs unit tests, including headless GPUI tests. `scripts/e2e.sh`
 builds media and boots them under QEMU on amd64 and arm64
 (`DISTRO=ubuntu|debian|alpine scripts/e2e.sh all`; needs root and the tools `janus doctor` lists).
