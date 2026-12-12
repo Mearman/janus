@@ -29,6 +29,42 @@ janus test-boot --iso out.iso --arch arm64         # boot under QEMU with that a
 janus doctor                                       # check host tools
 ```
 
+## Install
+
+Each release on the [releases page](https://github.com/Mearman/janus/releases) carries archives, installers and prebuilt ISOs for every platform it supports.
+
+| platform | install |
+|---|---|
+| Linux, macOS | `curl -fsSL https://github.com/Mearman/janus/releases/latest/download/install.sh \| sh` |
+| Windows | `irm https://github.com/Mearman/janus/releases/latest/download/install.ps1 \| iex` |
+| Homebrew | `brew tap Mearman/janus https://github.com/Mearman/janus && brew install janus` |
+| Scoop | `scoop bucket add janus https://github.com/Mearman/janus && scoop install janus` |
+| Debian, Ubuntu | the `.deb` on the release page |
+| Fedora, RHEL | the `.rpm` on the release page |
+| macOS | the `.pkg` on the release page |
+| Windows | the `.msi` on the release page |
+| Rust | `cargo install janusboot` (installs the `janus` binary) |
+
+Building media needs a Linux host with root and the tools `janus doctor` lists. On macOS and Windows the tool installs and runs, but `janus build` stops at its first check and names the missing tools.
+
+The release page also lists prebuilt ISOs: one holding all six architectures and one holding the two x86 ones, each with a checksum in `SHA256SUMS`.
+
+Releases are cut automatically from conventional commits on main (`feat` bumps the minor version, `fix` and `perf` the patch, `!` or a `BREAKING CHANGE:` footer a breaking change). The tap (`Formula/janus.rb`) and the bucket (`bucket/janus.json`) in this repository are rewritten by that release.
+
+## Use as a library
+
+The `janusboot-core` crate is the library the command-line tool and the GUI are built on; it is imported as `janus_core`:
+
+```rust
+use janus_core::{Arch, BuildSpec, Output};
+
+let mut spec = BuildSpec::new("alpine", Output::Iso { path: "janus.iso".into() }, "janus-work".into());
+spec.archs = vec![Arch::Amd64, Arch::Arm64];
+spec.validate()?;
+```
+
+`janus_core::build::build(&runner, &reporter, &spec)` runs the build and reports progress as `janus_core::event::Event` values. The other published crates are `janusboot` (the `janus` binary), `janusboot-helper` and `janusboot-gui`.
+
 ## Layout
 
 | crate | role |
