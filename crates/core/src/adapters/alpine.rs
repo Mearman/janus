@@ -359,7 +359,7 @@ impl OsAdapter for Alpine {
         let kernel = out.join("vmlinuz");
         let initrd = out.join("initrd.img");
         fs::copy(&kernel_src, &kernel)?;
-        unpack_zboot(ctx, &kernel)?;
+        unpack_zboot(ctx, arch, &kernel)?;
         fs::copy(&initrd_src, &initrd)?;
         BootArtifacts::from_rootfs(rootfs, arch, kernel, initrd)
     }
@@ -424,7 +424,7 @@ fn first_with_prefix(dir: &Path, prefix: &str) -> Result<PathBuf> {
 
 /// Marker at offset 4 of a Linux EFI "zboot" kernel: a PE stub whose payload is the real kernel, compressed.
 const ZBOOT_MAGIC: &[u8; 4] = b"zimg";
-/// Offset of the `ARM\x64` magic inside an uncompressed arm64 kernel image.
+/// Offset of the `ARM\x64` magic inside an uncompressed arm64 kernel image (other architectures use other magics).
 const ARM64_IMAGE_MAGIC_AT: usize = 56;
 
 /// Where the compressed payload of a zboot kernel sits and how it is compressed.
@@ -460,7 +460,7 @@ fn zboot_header(image: &[u8]) -> Option<Zboot> {
 ///
 /// Alpine's arm64 kernel is a zboot image, which GRUB's EFI loader cannot start (it reports `cannot load image`),
 /// while the uncompressed image is the format it loads. A kernel that is not zboot is left as it is.
-fn unpack_zboot(ctx: &Ctx, kernel: &Path) -> Result<()> {
+fn unpack_zboot(ctx: &Ctx, arch: Arch, kernel: &Path) -> Result<()> {
     let image = fs::read(kernel)?;
     let Some(z) = zboot_header(&image) else {
         return Ok(());
@@ -486,9 +486,15 @@ fn unpack_zboot(ctx: &Ctx, kernel: &Path) -> Result<()> {
             .path(&plain),
     )?;
     let out = fs::read(&plain)?;
-    if out.get(ARM64_IMAGE_MAGIC_AT..ARM64_IMAGE_MAGIC_AT + 4) != Some(b"ARM\x64") {
+    // An arm64 image carries its own magic; for the other architectures the check is that the result is
+    // a non-empty image and not itself another zboot wrapper.
+    let valid = match arch {
+        Arch::Arm64 => out.get(ARM64_IMAGE_MAGIC_AT..ARM64_IMAGE_MAGIC_AT + 4) == Some(b"ARM\x64"),
+        _ => !out.is_empty() && zboot_header(&out).is_none(),
+    };
+    if !valid {
         bail!(
-            "{} did not unpack to an arm64 kernel image",
+            "{} did not unpack to a {arch} kernel image",
             kernel.display()
         );
     }
