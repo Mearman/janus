@@ -4,6 +4,7 @@ name: ci
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
   push:
     branches: [main]
   workflow_dispatch:
@@ -47,7 +48,7 @@ jobs:
   # Decide whether the commits on main since the last tag call for a release, and which version.
   plan:
     needs: check
-    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main'
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'release-dry-run')
     runs-on: ubuntu-latest
     outputs:
       released: ${{ steps.next.outputs.released }}
