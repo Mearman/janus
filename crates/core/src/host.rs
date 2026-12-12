@@ -49,16 +49,23 @@ pub fn ensure_emulation(runner: &dyn Runner, rep: &dyn Reporter, arch: Arch) -> 
         return Ok(());
     }
     let info = &arch.info().binfmt;
-    let (name, bin, reg) = (info.name, info.interpreter, info.register_string());
-    // An entry registered by the distribution (for example by Ubuntu's `qemu-user`, whose static
-    // interpreters carry no `-static` suffix) is used as it is; only registering our own needs `bin`.
+    let name = info.name;
+    // An entry registered by the distribution is used as it is; only registering our own needs an interpreter.
     let entry = Path::new("/proc/sys/fs/binfmt_misc").join(name);
     if entry.exists() {
         return Ok(());
     }
-    if !Path::new(bin).exists() {
-        bail!("{arch} builds on this host need qemu-user-static or qemu-user ({bin} not found)");
-    }
+    let Some(bin) = info
+        .interpreter_candidates()
+        .into_iter()
+        .find(|p| Path::new(p).exists())
+    else {
+        bail!(
+            "{arch} builds on this host need qemu-user-static or qemu-user ({} not found)",
+            info.interpreter
+        );
+    };
+    let reg = info.register_string(bin);
     rep.emit(crate::event::Event::Log {
         line: format!("registering binfmt handler for {arch}"),
     });
