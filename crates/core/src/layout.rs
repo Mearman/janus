@@ -69,10 +69,11 @@ pub fn grub_cfg(
         )
     };
     // Legacy BIOS reports `$grub_cpu` as i386 whatever the processor, so a 64-bit system is chosen by asking the CPU for long mode.
+    // GRUB's script language has no `&&`, so the answer is kept in a variable and tested on its own.
     let bios_amd64 = archs.iter().any(|(a, _)| *a == Arch::Amd64);
     if bios_amd64 {
-        s.push_str("if [ \"$grub_platform\" = \"pc\" ]; then\n  insmod cpuid\nfi\n");
-        s.push_str("if [ \"$grub_platform\" = \"pc\" ] && cpuid -l; then\n");
+        s.push_str("set janus_long=\nif [ \"$grub_platform\" = \"pc\" ]; then\n  insmod cpuid\n  if cpuid -l; then\n    set janus_long=1\n  fi\nfi\n");
+        s.push_str("if [ \"$janus_long\" = \"1\" ]; then\n");
         s.push_str(&entry(Arch::Amd64));
         s.push_str("el");
     }
@@ -127,6 +128,34 @@ mod tests {
         assert!(cfg.contains("/live-amd64/vmlinuz"));
         assert!(cfg.contains("/live-arm64/vmlinuz"));
         assert!(cfg.contains("persistence-label=persistence"));
+    }
+
+    #[test]
+    fn bios_long_mode_check_uses_only_syntax_grub_has() {
+        let ad = adapters::get("ubuntu").unwrap();
+        let mut spec = BuildSpec::new(
+            "ubuntu",
+            Output::Iso {
+                path: "x.iso".into(),
+            },
+            "w".into(),
+        );
+        spec.persistence = Persistence::DataOnly;
+        let both = grub_cfg(
+            &spec,
+            ad.as_ref(),
+            &[(Arch::Amd64, arts()), (Arch::I386, arts())],
+        );
+        assert!(!both.contains("&&"), "GRUB scripts have no &&: {both}");
+        assert!(both.contains("cpuid -l"));
+        assert!(both.contains("$janus_long\" = \"1\""));
+        // Every `if` is closed and the amd64 entry comes before the i386 one, so long mode wins.
+        assert!(both.find("/live-amd64/").unwrap() < both.find("/live-i386/").unwrap());
+        let arm = grub_cfg(&spec, ad.as_ref(), &[(Arch::Arm64, arts())]);
+        assert!(
+            !arm.contains("cpuid"),
+            "non-x86 media carry no x86-only commands"
+        );
     }
 
     #[test]
