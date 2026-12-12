@@ -118,6 +118,9 @@ struct TestBootArgs {
     /// Distribution the medium was built from, so QEMU is given the CPU model its kernel needs.
     #[arg(long)]
     distro: Option<String>,
+    /// Boot through legacy BIOS (SeaBIOS) instead of UEFI; amd64 and i386 only.
+    #[arg(long)]
+    bios: bool,
     /// String that must appear on the serial console; repeatable.
     #[arg(long = "expect", default_value = "JANUS-DONE")]
     expect: Vec<String>,
@@ -345,6 +348,7 @@ fn test_boot(verbose: bool, a: TestBootArgs) -> Result<()> {
                 .map(String::from),
             None => None,
         },
+        bios: a.bios,
         expect: a.expect.clone(),
         timeout: Duration::from_secs(a.timeout),
         memory_mib: a.memory,
