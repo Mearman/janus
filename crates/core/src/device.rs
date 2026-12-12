@@ -6,7 +6,6 @@ use crate::runner::{Cmd, Runner};
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::os::unix::fs::FileTypeExt;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -162,7 +161,7 @@ pub fn mounted_in(mounts: &str, target: &Path) -> bool {
 pub fn check_writable(path: &Path, confirmed: Option<&Path>) -> Result<u64> {
     let meta = fs::metadata(path).with_context(|| format!("{} does not exist", path.display()))?;
     let ft = meta.file_type();
-    let size = if ft.is_block_device() {
+    let size = if is_block(&ft) {
         if confirmed != Some(path) {
             bail!(
                 "refusing to write to {}: confirm by passing the same path as the confirmation",
@@ -195,9 +194,23 @@ pub fn check_writable(path: &Path, confirmed: Option<&Path>) -> Result<u64> {
     Ok(size)
 }
 
+/// Whether `ft` is a block device. Other hosts have no such file type, so it is never one there.
+fn is_block(ft: &fs::FileType) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::FileTypeExt;
+        ft.is_block_device()
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = ft;
+        false
+    }
+}
+
 pub fn is_block_device(path: &Path) -> bool {
     fs::metadata(path)
-        .map(|m| m.file_type().is_block_device())
+        .map(|m| is_block(&m.file_type()))
         .unwrap_or(false)
 }
 
