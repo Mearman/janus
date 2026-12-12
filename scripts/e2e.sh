@@ -30,14 +30,14 @@ build() { # mode
 }
 
 boot_disk() { # arch log disk
-  "$JANUS" test-boot --arch "$1" --disk "$3" --timeout "$TIMEOUT" --log "$2" >/dev/null 2>&1 || true
+  "$JANUS" test-boot --distro "$DISTRO" --arch "$1" --disk "$3" --timeout "$TIMEOUT" --log "$2" >/dev/null 2>&1 || true
 }
 
 boot() { # mode arch log [disks...]
   local mode=$1 arch=$2 log=$3 d; shift 3
   local args=()
   for d in "$@"; do args+=(--disk "$d"); done
-  "$JANUS" test-boot --iso "$WORK/out/$mode.iso" --arch "$arch" "${args[@]}" \
+  "$JANUS" test-boot --distro "$DISTRO" --iso "$WORK/out/$mode.iso" --arch "$arch" "${args[@]}" \
     --timeout "$TIMEOUT" --log "$log" >/dev/null 2>&1 || true
 }
 

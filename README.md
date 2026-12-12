@@ -15,7 +15,7 @@ with optional persistence that is shared across architectures.
 
 Any subset can share one medium (`--arch amd64,riscv64`). Which distro
 publishes which architecture differs: Ubuntu has no i386 or loongarch64 system,
-Debian bookworm has no riscv64, and Alpine's loongarch64 kernel is `linux-lts`. The two-architecture suite (`scripts/e2e.sh all`, amd64 and arm64) passes on Debian bookworm as well as Ubuntu and Alpine; arm64 is booted under a Cortex-A72 model because Debian 12's 6.1 kernel hangs under QEMU's `max` model.
+Debian bookworm has no riscv64, and Alpine's loongarch64 kernel is `linux-lts`. The two-architecture suite (`scripts/e2e.sh all`, amd64 and arm64) passes on Debian bookworm as well as Ubuntu and Alpine; on Debian, `test-boot --distro debian` boots arm64 under a Cortex-A72 model because Debian 12's 6.1 kernel hangs under QEMU's `max` model; the other distributions use `max`.
 A build for an architecture the chosen distro does not publish fails before any
 work starts.
 
