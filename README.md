@@ -37,7 +37,7 @@ Each release on the [releases page](https://github.com/Mearman/janus/releases) c
 |---|---|
 | Linux, macOS | `curl -fsSL https://github.com/Mearman/janus/releases/latest/download/install.sh \| sh` |
 | Windows | `irm https://github.com/Mearman/janus/releases/latest/download/install.ps1 \| iex` |
-| Homebrew | `brew tap Mearman/janus https://github.com/Mearman/janus && brew install janus` |
+| Homebrew | `brew tap Mearman/janus https://github.com/Mearman/janus && brew trust Mearman/janus && brew install janus` (current Homebrew refuses a formula from a tap it has not been told to trust) |
 | Scoop | `scoop bucket add janus https://github.com/Mearman/janus && scoop install janus` |
 | Debian, Ubuntu | the `.deb` on the release page |
 | Fedora, RHEL | the `.rpm` on the release page |
