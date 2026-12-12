@@ -1,4 +1,4 @@
-//! Boot a built medium under QEMU with UEFI firmware and watch the serial
+//! Boot a built medium under QEMU with UEFI firmware (or SeaBIOS for legacy BIOS on x86) and watch the serial
 //! console for expected markers. This is how builds are verified without
 //! real hardware.
 
@@ -20,6 +20,8 @@ pub struct BootTest {
     pub disks: Vec<PathBuf>,
     /// Logical and physical block size, in bytes, the raw disks present to the guest (512 or 4096).
     pub sector_size: u32,
+    /// Boot through legacy BIOS (SeaBIOS) instead of UEFI; only x86 architectures have it.
+    pub bios: bool,
     /// Every string must appear on the serial console.
     pub expect: Vec<String>,
     pub timeout: Duration,
@@ -68,7 +70,15 @@ fn disk_device(vt: &str, i: usize, boot: &str, sector_size: u32) -> String {
 
 /// The qemu command line for a test, without spawning it.
 pub fn command(t: &BootTest) -> Result<Command> {
-    let (code, vars_tpl) = firmware(t.arch)?;
+    if t.bios && !t.arch.info().bios {
+        bail!("{} has no legacy BIOS firmware, only UEFI", t.arch);
+    }
+    // QEMU's built-in SeaBIOS is used for legacy BIOS, so no firmware image is looked up.
+    let (code, vars_tpl) = if t.bios {
+        (PathBuf::new(), None)
+    } else {
+        firmware(t.arch)?
+    };
     std::fs::create_dir_all(&t.workdir)?;
 
     let q = &t.arch.info().qemu;
@@ -89,7 +99,9 @@ pub fn command(t: &BootTest) -> Result<Command> {
         "-nographic",
         "-no-reboot",
     ]);
-    if q.firmware_as_bios {
+    if t.bios {
+        // Nothing to add: the machine's default firmware is the BIOS.
+    } else if q.firmware_as_bios {
         c.arg("-bios").arg(&code);
     } else {
         let vars = t.workdir.join(format!("vars-{}.fd", t.arch.deb()));
