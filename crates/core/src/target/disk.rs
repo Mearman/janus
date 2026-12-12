@@ -11,7 +11,8 @@
 //! loop devices or mounts are needed, then copied to its offset.
 
 use super::common::{
-    build_loaders, esp_size_mib, make_esp_image, stage_boot_tree, stage_live_tree, ArchInput,
+    build_bios_core, build_loaders, esp_size_mib, make_esp_image, stage_boot_tree, stage_live_tree,
+    ArchInput, BiosBoot,
 };
 use crate::adapter::{self, Ctx, OsAdapter, PersistVolume};
 use crate::device;
@@ -24,6 +25,8 @@ use std::path::{Path, PathBuf};
 
 const ESP_GUID: &str = "C12A7328-F81F-11D2-BA4B-00A0C93EC93B";
 const LINUX_GUID: &str = "0FC63DAF-8483-4772-8E79-3D69D8477DE4";
+/// GPT type of the BIOS boot partition that holds GRUB's core image on a GPT disk.
+const BIOS_BOOT_GUID: &str = "21686148-6449-6E6F-744E-656564454649";
 const MIB: u64 = 1024 * 1024;
 
 #[derive(Debug, Clone)]
@@ -145,6 +148,7 @@ pub fn build(ctx: &Ctx, adapter: &dyn OsAdapter, inputs: &[ArchInput]) -> Result
         stage_live_tree(ctx, adapter, inputs, &live_root)?;
     }
     let loaders = build_loaders(ctx, inputs, &work.join("efi"))?;
+    let bios = build_bios_core(ctx, inputs, &work.join("bios"))?;
     let esp_img = work.join("esp.img");
     let esp_mib = esp_size_mib(&loaders);
     make_esp_image(ctx, &esp_img, esp_mib, &loaders)?;
@@ -181,9 +185,15 @@ pub fn build(ctx: &Ctx, adapter: &dyn OsAdapter, inputs: &[ArchInput]) -> Result
             roots.push((inp.arch, inp.rootfs.clone(), mib));
         }
     }
+    // The BIOS boot partition is created last so every other partition keeps its number.
+    let bios_mib = match &bios {
+        Some(b) => fs::metadata(&b.core)?.len() / MIB + 2,
+        None => 0,
+    };
     let fixed: u64 = parts.iter().map(|p| p.size_mib).sum::<u64>()
         + roots.iter().map(|r| r.2).sum::<u64>()
         + vols.iter().filter(|v| v.arch.is_some()).count() as u64 * each
+        + bios_mib
         + 2;
     let wants_shared = installed || !vols.is_empty();
     let shared_mib = match target_bytes {
@@ -268,6 +278,15 @@ pub fn build(ctx: &Ctx, adapter: &dyn OsAdapter, inputs: &[ArchInput]) -> Result
         });
     }
 
+    if bios.is_some() {
+        parts.push(Part {
+            name: "BIOS boot".into(),
+            guid: BIOS_BOOT_GUID,
+            size_mib: bios_mib,
+            image: PathBuf::new(),
+            offset_mib: 0,
+        });
+    }
     let used_mib = assign_offsets(&mut parts);
     let total_mib = target_bytes
         .map(|b| b / MIB)
@@ -291,11 +310,51 @@ pub fn build(ctx: &Ctx, adapter: &dyn OsAdapter, inputs: &[ArchInput]) -> Result
     let script = work.join("table.sfdisk");
     fs::write(&script, sfdisk_script(&parts))?;
     write_table(ctx, &dest, &script)?;
-    for p in &parts {
+    // The BIOS boot partition has no image: grub-bios-setup fills it below.
+    for p in parts.iter().filter(|p| p.guid != BIOS_BOOT_GUID) {
         copy_into(ctx, &p.image, &dest, p.offset_mib * MIB)?;
+    }
+    if let Some(b) = &bios {
+        install_bios_boot(ctx, b, &dest)?;
     }
     ctx.runner.run(ctx.rep, &Cmd::new("sync"))?;
     Ok(dest)
+}
+
+/// Where distributions put GRUB's `grub-bios-setup` when it is not on `PATH`.
+const BIOS_SETUP_PATHS: &[&str] = &[
+    "/usr/lib/grub/i386-pc/grub-bios-setup",
+    "/usr/lib/grub/i386-pc/grub2-bios-setup",
+    "/usr/sbin/grub-bios-setup",
+    "/usr/sbin/grub2-bios-setup",
+];
+
+/// Write GRUB's boot sector and core image onto `dest` (a disk image or device whose partition table has a BIOS boot partition).
+fn install_bios_boot(ctx: &Ctx, bios: &BiosBoot, dest: &Path) -> Result<()> {
+    let setup = BIOS_SETUP_PATHS
+        .iter()
+        .map(PathBuf::from)
+        .find(|p| p.is_file())
+        .context(
+            "grub-bios-setup not found: install grub-pc-bin (Debian, Ubuntu) or grub2-pc (Fedora)",
+        )?;
+    // grub-bios-setup reads boot.img and core.img from one directory.
+    let dir = bios
+        .core
+        .parent()
+        .context("core image has no directory")?
+        .join("setup");
+    fs::create_dir_all(&dir)?;
+    fs::copy(bios.modules.join("boot.img"), dir.join("boot.img"))?;
+    fs::copy(&bios.core, dir.join("core.img"))?;
+    ctx.runner.run(
+        ctx.rep,
+        &Cmd::new(setup.to_string_lossy())
+            .arg("--directory")
+            .path(&dir)
+            .args(["--skip-fs-probe", "--force", "--allow-floppy"])
+            .path(dest),
+    )
 }
 
 /// Copy `image` into `dest` starting at byte `offset` (a multiple of 1 MiB).
