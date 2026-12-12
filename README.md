@@ -15,7 +15,7 @@ with optional persistence that is shared across architectures.
 
 Media boot under UEFI on every architecture. The two x86 architectures (`amd64` and `i386`) also boot under legacy BIOS from the same ISO, raw image or drive: GRUB picks the 64-bit system when the CPU has long mode and the 32-bit one otherwise. arm64, armhf, riscv64 and loongarch64 have no BIOS firmware, so they are UEFI only. Any subset can share one medium (`--arch amd64,riscv64`). Which distro
 publishes which architecture differs: Ubuntu has no i386 or loongarch64 system,
-Debian bookworm has no riscv64, and Alpine's loongarch64 kernel is `linux-lts`. The two-architecture suite (`scripts/e2e.sh all`, amd64 and arm64) passes on Debian bookworm as well as Ubuntu and Alpine; on Debian, `test-boot --distro debian` boots arm64 under a Cortex-A72 model because Debian 12's 6.1 kernel hangs under QEMU's `max` model; the other distributions use `max`.
+Debian bookworm has no riscv64, and Alpine's loongarch64 kernel is `linux-lts`. The two-architecture suite (`scripts/e2e.sh all`, amd64 and arm64) passes on Debian bookworm as well as Ubuntu and Alpine; arm64 is booted under a Cortex-A72 model because Debian 12's 6.1 kernel hangs under QEMU's `max` model.
 A build for an architecture the chosen distro does not publish fails before any
 work starts.
 

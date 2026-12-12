@@ -24,5 +24,5 @@ trap 'losetup -d "$dev" 2>/dev/null || true' EXIT
 "$JANUS" build --distro "$DISTRO" --arch amd64 "${KERNEL_ARGS[@]}" --selftest --workdir "$WORK" \
   --persistence data-only --device "$dev" --yes-erase "$dev" >/dev/null
 sfdisk -d "$dev" | grep -q "sector-size: 4096" || { echo "  FAIL  table is not in 4096-byte sectors"; exit 1; }
-"$JANUS" test-boot --distro "$DISTRO" --arch amd64 --disk "$dev" --sector-size 4096 --timeout "$TIMEOUT" --log "$WORK/4kn-boot.log" >/dev/null 2>&1 || true
+"$JANUS" test-boot --arch amd64 --disk "$dev" --sector-size 4096 --timeout "$TIMEOUT" --log "$WORK/4kn-boot.log" >/dev/null 2>&1 || true
 if grep -aq "JANUS-BOOT-OK arch=x86_64" "$WORK/4kn-boot.log"; then echo "  ok    boots from a 4096-byte-sector device"; else echo "  FAIL  no boot marker in $WORK/4kn-boot.log"; exit 1; fi

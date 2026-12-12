@@ -37,7 +37,7 @@ boot() { # iso arch log [disks...]
   local iso=$1 arch=$2 log=$3 d; shift 3
   local args=()
   for d in "$@"; do args+=(--disk "$d"); done
-  "$JANUS" test-boot --distro "$DISTRO" --iso "$iso" --arch "$arch" "${args[@]}" --timeout "$TIMEOUT" --log "$log" >/dev/null 2>&1 || true
+  "$JANUS" test-boot --iso "$iso" --arch "$arch" "${args[@]}" --timeout "$TIMEOUT" --log "$log" >/dev/null 2>&1 || true
 }
 build() { # mode iso
   "$JANUS" build --distro "$DISTRO" --arch "amd64,$ARCH" "${KERNEL_ARGS[@]}" --selftest \

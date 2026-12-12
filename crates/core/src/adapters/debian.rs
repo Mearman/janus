@@ -313,11 +313,6 @@ impl OsAdapter for DebianFamily {
         BootArtifacts::from_rootfs(rootfs, arch, kernel, initrd)
     }
 
-    // Debian 12's 6.1 arm64 kernel hangs before its first message under QEMU's `max` CPU, and boots under a fixed Cortex-A72.
-    fn qemu_cpu(&self, arch: Arch) -> Option<&'static str> {
-        (self.flavor == Flavor::Debian && arch == Arch::Arm64).then_some("cortex-a72")
-    }
-
     fn live_cmdline(&self, arch: Arch, media_dir: &str, persistence: Persistence) -> String {
         let mut c = format!(
             "boot=live components live-media-path=/{media_dir} console=tty0 console={}",
@@ -409,19 +404,6 @@ sync
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn only_debian_arm64_overrides_the_qemu_cpu() {
-        let debian = crate::adapters::get("debian").unwrap();
-        for arch in Arch::ALL {
-            let want = (arch == Arch::Arm64).then_some("cortex-a72");
-            assert_eq!(debian.qemu_cpu(arch), want, "{arch}");
-        }
-        for id in ["ubuntu", "alpine"] {
-            let ad = crate::adapters::get(id).unwrap();
-            assert!(Arch::ALL.iter().all(|a| ad.qemu_cpu(*a).is_none()), "{id}");
-        }
-    }
 
     #[test]
     fn cmdline_selects_media_dir_and_persistence() {

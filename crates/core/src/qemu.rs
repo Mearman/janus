@@ -20,8 +20,6 @@ pub struct BootTest {
     pub disks: Vec<PathBuf>,
     /// Logical and physical block size, in bytes, the raw disks present to the guest (512 or 4096).
     pub sector_size: u32,
-    /// CPU model to emulate instead of the architecture's default (see `OsAdapter::qemu_cpu`).
-    pub cpu: Option<String>,
     /// Boot through legacy BIOS (SeaBIOS) instead of UEFI; only x86 architectures have it.
     pub bios: bool,
     /// Every string must appear on the serial console.
@@ -91,7 +89,7 @@ pub fn command(t: &BootTest) -> Result<Command> {
     if host_native {
         c.args(["-accel", "kvm", "-cpu", "host"]);
     } else {
-        c.args(["-accel", "tcg", "-cpu", t.cpu.as_deref().unwrap_or(q.cpu)]);
+        c.args(["-accel", "tcg", "-cpu", q.cpu]);
     }
     c.args([
         "-m",
