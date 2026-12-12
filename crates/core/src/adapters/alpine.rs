@@ -354,6 +354,7 @@ impl OsAdapter for Alpine {
         let kernel = out.join("vmlinuz");
         let initrd = out.join("initrd.img");
         fs::copy(&kernel_src, &kernel)?;
+        unpack_zboot(ctx, &kernel)?;
         fs::copy(&initrd_src, &initrd)?;
         let modules = rootfs.join("usr/lib/grub").join(arch.grub_platform());
         if !modules.is_dir() {
@@ -428,6 +429,81 @@ fn first_with_prefix(dir: &Path, prefix: &str) -> Result<PathBuf> {
         .with_context(|| format!("no {prefix}* in {}", dir.display()))
 }
 
+/// Marker at offset 4 of a Linux EFI "zboot" kernel: a PE stub whose payload is the real kernel, compressed.
+const ZBOOT_MAGIC: &[u8; 4] = b"zimg";
+/// Offset of the `ARM\x64` magic inside an uncompressed arm64 kernel image.
+const ARM64_IMAGE_MAGIC_AT: usize = 56;
+
+/// Where the compressed payload of a zboot kernel sits and how it is compressed.
+#[derive(Debug, PartialEq, Eq)]
+struct Zboot {
+    offset: usize,
+    size: usize,
+    compression: String,
+}
+
+/// Read the zboot header of `image` (offset and size of the payload as little-endian u32s at 8 and 12,
+/// the compression name at 24), or `None` when `image` is not a zboot kernel or its header is inconsistent.
+fn zboot_header(image: &[u8]) -> Option<Zboot> {
+    if image.len() < 56 || &image[..2] != b"MZ" || &image[4..8] != ZBOOT_MAGIC {
+        return None;
+    }
+    let word =
+        |at: usize| u32::from_le_bytes(image[at..at + 4].try_into().expect("4 bytes")) as usize;
+    let (offset, size) = (word(8), word(12));
+    if offset.checked_add(size)? > image.len() {
+        return None;
+    }
+    let name = &image[24..56];
+    let end = name.iter().position(|&b| b == 0).unwrap_or(name.len());
+    Some(Zboot {
+        offset,
+        size,
+        compression: String::from_utf8_lossy(&name[..end]).into_owned(),
+    })
+}
+
+/// Replace a zboot kernel at `kernel` with the plain image inside it.
+///
+/// Alpine's arm64 kernel is a zboot image, which GRUB's EFI loader cannot start (it reports `cannot load image`),
+/// while the uncompressed image is the format it loads. A kernel that is not zboot is left as it is.
+fn unpack_zboot(ctx: &Ctx, kernel: &Path) -> Result<()> {
+    let image = fs::read(kernel)?;
+    let Some(z) = zboot_header(&image) else {
+        return Ok(());
+    };
+    let tool = match z.compression.as_str() {
+        "gzip" => "gzip -dc",
+        "zstd" => "zstd -dc",
+        "xz" => "xz -dc",
+        "lzma" => "xz --format=lzma -dc",
+        other => bail!(
+            "zboot kernel {} uses unsupported compression {other:?}",
+            kernel.display()
+        ),
+    };
+    let payload = kernel.with_extension("zboot");
+    fs::write(&payload, &image[z.offset..z.offset + z.size])?;
+    let plain = kernel.with_extension("plain");
+    ctx.runner.run(
+        ctx.rep,
+        &Cmd::new("sh")
+            .args(["-c", &format!("{tool} \"$1\" > \"$2\""), "sh"])
+            .path(&payload)
+            .path(&plain),
+    )?;
+    let out = fs::read(&plain)?;
+    if out.get(ARM64_IMAGE_MAGIC_AT..ARM64_IMAGE_MAGIC_AT + 4) != Some(b"ARM\x64") {
+        bail!(
+            "{} did not unpack to an arm64 kernel image",
+            kernel.display()
+        );
+    }
+    fs::rename(&plain, kernel)?;
+    fs::remove_file(&payload)?;
+    Ok(())
+}
+
 /// Prints the same markers as the Debian self-test, using only busybox tools.
 const SELFTEST: &str = r#"#!/bin/sh
 f=/home/user/janus-test.txt
@@ -499,6 +575,33 @@ mod tests {
     use super::*;
 
     const INDEX: &str = "C:abc\nP:alpine-base\nV:3.25.0-r0\nA:x86_64\n\nC:def\nP:apk-tools-static\nV:3.0.12-r0\nA:x86_64\n\nC:ghi\nP:apk-tools\nV:3.0.12-r0\n";
+
+    #[test]
+    fn reads_a_zboot_header_and_ignores_other_kernels() {
+        let mut img = vec![0u8; 200];
+        img[..2].copy_from_slice(b"MZ");
+        img[4..8].copy_from_slice(b"zimg");
+        img[8..12].copy_from_slice(&64u32.to_le_bytes());
+        img[12..16].copy_from_slice(&100u32.to_le_bytes());
+        img[24..28].copy_from_slice(b"gzip");
+        assert_eq!(
+            zboot_header(&img),
+            Some(Zboot {
+                offset: 64,
+                size: 100,
+                compression: "gzip".into()
+            })
+        );
+        // The payload must lie inside the file.
+        img[12..16].copy_from_slice(&1000u32.to_le_bytes());
+        assert_eq!(zboot_header(&img), None);
+        // A plain image, an x86 bzImage and a short file are not zboot.
+        let mut plain = vec![0u8; 200];
+        plain[..2].copy_from_slice(b"MZ");
+        assert_eq!(zboot_header(&plain), None);
+        assert_eq!(zboot_header(b"MZ"), None);
+        assert_eq!(zboot_header(&[0u8; 200]), None);
+    }
 
     #[test]
     fn finds_exact_package_versions() {
