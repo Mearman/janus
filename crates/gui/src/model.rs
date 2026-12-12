@@ -24,8 +24,12 @@ impl OutputKind {
     }
 }
 
-pub const PERSISTENCE: [Persistence; 4] =
-    [Persistence::None, Persistence::DataOnly, Persistence::Full, Persistence::Installed];
+pub const PERSISTENCE: [Persistence; 4] = [
+    Persistence::None,
+    Persistence::DataOnly,
+    Persistence::Full,
+    Persistence::Installed,
+];
 
 pub fn persistence_label(p: Persistence) -> &'static str {
     match p {
@@ -82,7 +86,11 @@ impl Form {
 
     /// The chosen architectures, in the tool's canonical order.
     pub fn archs(&self) -> Vec<Arch> {
-        Arch::ALL.iter().copied().filter(|a| self.chosen.contains(a)).collect()
+        Arch::ALL
+            .iter()
+            .copied()
+            .filter(|a| self.chosen.contains(a))
+            .collect()
     }
 
     pub fn has_arch(&self, arch: Arch) -> bool {
@@ -145,7 +153,9 @@ impl Form {
 
     /// True once the user has typed the selected device's path exactly.
     pub fn erase_confirmed(&self) -> bool {
-        self.selected_device.as_deref().is_some_and(|d| d == self.confirm.trim())
+        self.selected_device
+            .as_deref()
+            .is_some_and(|d| d == self.confirm.trim())
     }
 
     /// Everything that currently prevents starting a build, in plain words.
@@ -171,7 +181,9 @@ impl Form {
                 if !self.output_path.starts_with('/') {
                     p.push("The output file must be an absolute path.".into());
                 }
-                if self.output == OutputKind::Image && self.image_size_mib.trim().parse::<u64>().is_err() {
+                if self.output == OutputKind::Image
+                    && self.image_size_mib.trim().parse::<u64>().is_err()
+                {
                     p.push("The image size must be a whole number of MiB.".into());
                 }
             }
@@ -196,14 +208,16 @@ impl Form {
             return Err(problems);
         }
         let output = match self.output {
-            OutputKind::Iso => Output::Iso { path: PathBuf::from(&self.output_path) },
+            OutputKind::Iso => Output::Iso {
+                path: PathBuf::from(&self.output_path),
+            },
             OutputKind::Image => Output::Image {
                 path: PathBuf::from(&self.output_path),
                 size_mib: self.image_size_mib.trim().parse().unwrap_or(4096),
             },
-            OutputKind::Drive => {
-                Output::Device { path: PathBuf::from(self.selected_device.clone().unwrap_or_default()) }
-            }
+            OutputKind::Drive => Output::Device {
+                path: PathBuf::from(self.selected_device.clone().unwrap_or_default()),
+            },
         };
         let mut spec = BuildSpec::new(&self.distro, output, PathBuf::from(&self.workdir));
         spec.archs = self.archs();
@@ -220,7 +234,10 @@ impl Form {
 /// Why a drive cannot be chosen, if it cannot.
 pub fn device_selectable(dev: &BlockDevice) -> Result<(), String> {
     if dev.mounted() {
-        return Err(format!("{} has mounted partitions; unmount them first.", dev.path));
+        return Err(format!(
+            "{} has mounted partitions; unmount them first.",
+            dev.path
+        ));
     }
     if dev.size_bytes == 0 {
         return Err(format!("{} reports no size (no media?).", dev.path));
@@ -250,7 +267,10 @@ pub fn describe_device(dev: &BlockDevice) -> String {
         s.push_str(&format!("  {m}"));
     }
     if let Some(t) = &dev.transport {
-        s.push_str(&format!("  ({t}{})", if dev.removable { ", removable" } else { "" }));
+        s.push_str(&format!(
+            "  ({t}{})",
+            if dev.removable { ", removable" } else { "" }
+        ));
     }
     s
 }
@@ -320,7 +340,11 @@ mod tests {
         f.persistence = Persistence::Installed;
         assert!(f.to_spec().is_ok());
         f.set_output(OutputKind::Iso);
-        assert_ne!(f.persistence, Persistence::Installed, "must fall back, not stay invalid");
+        assert_ne!(
+            f.persistence,
+            Persistence::Installed,
+            "must fall back, not stay invalid"
+        );
         assert!(f.to_spec().is_ok());
     }
 
@@ -383,7 +407,9 @@ mod tests {
         assert!(f.to_spec().is_err(), "wrong path typed");
         f.confirm = " /dev/sdb ".into();
         let spec = f.to_spec().unwrap();
-        assert!(matches!(spec.output, Output::Device { ref path } if path == &PathBuf::from("/dev/sdb")));
+        assert!(
+            matches!(spec.output, Output::Device { ref path } if path == &PathBuf::from("/dev/sdb"))
+        );
         assert_eq!(spec.confirmed_device, Some(PathBuf::from("/dev/sdb")));
     }
 
@@ -397,7 +423,10 @@ mod tests {
         let mut other = usb();
         other.path = "/dev/sdc".into();
         f.select_device(&other).unwrap();
-        assert!(!f.erase_confirmed(), "confirmation for sdb must not carry over to sdc");
+        assert!(
+            !f.erase_confirmed(),
+            "confirmation for sdb must not carry over to sdc"
+        );
         // Re-selecting the same drive keeps what was typed.
         f.confirm = "/dev/sdc".into();
         f.select_device(&other).unwrap();
@@ -432,7 +461,10 @@ mod tests {
         assert_eq!(f.package_list(), vec!["htop", "vim", "git"]);
         assert!(f.to_spec().is_ok());
         f.packages = "--allow-unauthenticated".into();
-        assert!(f.to_spec().is_err(), "core validation must reject option-like names");
+        assert!(
+            f.to_spec().is_err(),
+            "core validation must reject option-like names"
+        );
     }
 
     #[test]
@@ -442,7 +474,10 @@ mod tests {
         f.image_size_mib = "lots".into();
         assert!(f.to_spec().is_err());
         f.image_size_mib = "8192".into();
-        assert!(matches!(f.to_spec().unwrap().output, Output::Image { size_mib: 8192, .. }));
+        assert!(matches!(
+            f.to_spec().unwrap().output,
+            Output::Image { size_mib: 8192, .. }
+        ));
     }
 
     #[test]

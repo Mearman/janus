@@ -108,7 +108,11 @@ pub fn parse_lsblk(json: &str) -> Result<Vec<BlockDevice>> {
         devs.push(BlockDevice {
             path: d.path.clone(),
             size_bytes: num(&d.size),
-            model: d.model.clone().map(|m| m.trim().to_string()).filter(|m| !m.is_empty()),
+            model: d
+                .model
+                .clone()
+                .map(|m| m.trim().to_string())
+                .filter(|m| !m.is_empty()),
             transport: d.tran.clone(),
             removable: truthy(&d.rm),
             partitions: parts,
@@ -136,9 +140,18 @@ pub fn list(runner: &dyn Runner, rep: &dyn Reporter) -> Result<Vec<BlockDevice>>
 /// Does `target` (or any partition of it) appear in /proc/mounts content?
 pub fn mounted_in(mounts: &str, target: &Path) -> bool {
     let t = target.to_string_lossy();
-    mounts.lines().filter_map(|l| l.split_whitespace().next()).any(|src| {
-        src == t || (src.starts_with(t.as_ref()) && src[t.len()..].trim_start_matches('p').chars().all(|c| c.is_ascii_digit()) && src.len() > t.len())
-    })
+    mounts
+        .lines()
+        .filter_map(|l| l.split_whitespace().next())
+        .any(|src| {
+            src == t
+                || (src.starts_with(t.as_ref())
+                    && src[t.len()..]
+                        .trim_start_matches('p')
+                        .chars()
+                        .all(|c| c.is_ascii_digit())
+                    && src.len() > t.len())
+        })
 }
 
 /// Validate a write target; returns its size in bytes.
@@ -156,7 +169,9 @@ pub fn check_writable(path: &Path, confirmed: Option<&Path>) -> Result<u64> {
                 path.display()
             );
         }
-        let sys = Path::new("/sys/class/block").join(path.file_name().unwrap_or_default()).join("size");
+        let sys = Path::new("/sys/class/block")
+            .join(path.file_name().unwrap_or_default())
+            .join("size");
         fs::read_to_string(&sys)
             .ok()
             .and_then(|s| s.trim().parse::<u64>().ok())
@@ -165,17 +180,25 @@ pub fn check_writable(path: &Path, confirmed: Option<&Path>) -> Result<u64> {
     } else if ft.is_file() {
         meta.len()
     } else {
-        bail!("{} is neither a block device nor a regular file", path.display());
+        bail!(
+            "{} is neither a block device nor a regular file",
+            path.display()
+        );
     };
     let mounts = fs::read_to_string("/proc/mounts").unwrap_or_default();
     if mounted_in(&mounts, path) {
-        bail!("{} (or one of its partitions) is mounted; unmount it first", path.display());
+        bail!(
+            "{} (or one of its partitions) is mounted; unmount it first",
+            path.display()
+        );
     }
     Ok(size)
 }
 
 pub fn is_block_device(path: &Path) -> bool {
-    fs::metadata(path).map(|m| m.file_type().is_block_device()).unwrap_or(false)
+    fs::metadata(path)
+        .map(|m| m.file_type().is_block_device())
+        .unwrap_or(false)
 }
 
 pub fn path_of(p: &str) -> PathBuf {
@@ -223,6 +246,9 @@ mod tests {
         assert_eq!(check_writable(&tmp, None).unwrap(), 1024);
         assert!(!is_block_device(&tmp));
         let _ = std::fs::remove_file(&tmp);
-        assert!(check_writable(&tmp, None).is_err(), "missing path is an error");
+        assert!(
+            check_writable(&tmp, None).is_err(),
+            "missing path is an error"
+        );
     }
 }

@@ -52,7 +52,10 @@ pub fn firmware(arch: Arch) -> Result<(PathBuf, Option<PathBuf>)> {
     let vars = first_existing(q.vars);
     match (code, vars) {
         (Some(c), v) if q.firmware_as_bios || v.is_some() => Ok((c, v)),
-        _ => bail!("UEFI firmware for {arch} not found (install {})", q.firmware_package),
+        _ => bail!(
+            "UEFI firmware for {arch} not found (install {})",
+            q.firmware_package
+        ),
     }
 }
 
@@ -78,36 +81,58 @@ pub fn command(t: &BootTest) -> Result<Command> {
     } else {
         c.args(["-accel", "tcg", "-cpu", q.cpu]);
     }
-    c.args(["-m", &t.memory_mib.to_string(), "-smp", "2", "-nographic", "-no-reboot"]);
+    c.args([
+        "-m",
+        &t.memory_mib.to_string(),
+        "-smp",
+        "2",
+        "-nographic",
+        "-no-reboot",
+    ]);
     if q.firmware_as_bios {
         c.arg("-bios").arg(&code);
     } else {
         let vars = t.workdir.join(format!("vars-{}.fd", t.arch.deb()));
         std::fs::copy(vars_tpl.as_ref().expect("checked by firmware()"), &vars)?;
-        c.arg("-drive").arg(format!("if=pflash,format=raw,readonly=on,file={}", code.display()));
-        c.arg("-drive").arg(format!("if=pflash,format=raw,file={}", vars.display()));
+        c.arg("-drive").arg(format!(
+            "if=pflash,format=raw,readonly=on,file={}",
+            code.display()
+        ));
+        c.arg("-drive")
+            .arg(format!("if=pflash,format=raw,file={}", vars.display()));
     }
 
     if let Some(iso) = &t.cdrom {
         if q.scsi_cdrom {
             c.args(["-device", &format!("virtio-scsi-{vt},id=scsi0")]);
-            c.arg("-drive").arg(format!("if=none,id=cd0,media=cdrom,readonly=on,file={}", iso.display()));
+            c.arg("-drive").arg(format!(
+                "if=none,id=cd0,media=cdrom,readonly=on,file={}",
+                iso.display()
+            ));
             c.args(["-device", "scsi-cd,drive=cd0,bootindex=1"]);
         } else {
             c.arg("-cdrom").arg(iso);
         }
     }
     for (i, d) in t.disks.iter().enumerate() {
-        c.arg("-drive").arg(format!("if=none,id=d{i},format=raw,file={}", d.display()));
-        let boot = if t.cdrom.is_none() && i == 0 { ",bootindex=1" } else { "" };
-        c.arg("-device").arg(disk_device(vt, i, boot, t.sector_size));
+        c.arg("-drive")
+            .arg(format!("if=none,id=d{i},format=raw,file={}", d.display()));
+        let boot = if t.cdrom.is_none() && i == 0 {
+            ",bootindex=1"
+        } else {
+            ""
+        };
+        c.arg("-device")
+            .arg(disk_device(vt, i, boot, t.sector_size));
     }
     c.args(["-device", &format!("virtio-rng-{vt}")]);
     if q.scsi_cdrom {
         // Not strictly needed, but keeps the console output flowing on TCG.
         c.args(["-net", "none"]);
     }
-    c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    c.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     Ok(c)
 }
 
@@ -115,14 +140,22 @@ pub fn command(t: &BootTest) -> Result<Command> {
 /// the timeout passes.
 pub fn boot(rep: &dyn Reporter, t: &BootTest) -> Result<BootResult> {
     let mut cmd = command(t)?;
-    rep.emit(Event::Log { line: format!("qemu: booting {} (timeout {:?})", t.arch, t.timeout) });
+    rep.emit(Event::Log {
+        line: format!("qemu: booting {} (timeout {:?})", t.arch, t.timeout),
+    });
     let mut child = cmd.spawn().context("starting qemu")?;
     let log = Arc::new(Mutex::new(String::new()));
 
     let mut readers = Vec::new();
     for stream in [
-        child.stdout.take().map(|s| Box::new(s) as Box<dyn std::io::Read + Send>),
-        child.stderr.take().map(|s| Box::new(s) as Box<dyn std::io::Read + Send>),
+        child
+            .stdout
+            .take()
+            .map(|s| Box::new(s) as Box<dyn std::io::Read + Send>),
+        child
+            .stderr
+            .take()
+            .map(|s| Box::new(s) as Box<dyn std::io::Read + Send>),
     ]
     .into_iter()
     .flatten()
@@ -155,22 +188,36 @@ pub fn boot(rep: &dyn Reporter, t: &BootTest) -> Result<BootResult> {
         let complete = snapshot.rfind('\n').map(|i| i + 1).unwrap_or(0);
         if complete > reported {
             for line in snapshot[reported..complete].lines() {
-                let clean: String = line.chars().filter(|c| !c.is_control() || *c == '\t').collect();
+                let clean: String = line
+                    .chars()
+                    .filter(|c| !c.is_control() || *c == '\t')
+                    .collect();
                 if !clean.trim().is_empty() {
-                    rep.emit(Event::Log { line: format!("[{}] {clean}", t.arch) });
+                    rep.emit(Event::Log {
+                        line: format!("[{}] {clean}", t.arch),
+                    });
                 }
             }
             reported = complete;
         }
-        let missing: Vec<String> =
-            t.expect.iter().filter(|e| !snapshot.contains(e.as_str())).cloned().collect();
+        let missing: Vec<String> = t
+            .expect
+            .iter()
+            .filter(|e| !snapshot.contains(e.as_str()))
+            .cloned()
+            .collect();
         if missing.is_empty() {
             break missing;
         }
         if child.try_wait()?.is_some() {
             thread::sleep(Duration::from_millis(500));
             let snap = log.lock().unwrap().clone();
-            break t.expect.iter().filter(|e| !snap.contains(e.as_str())).cloned().collect();
+            break t
+                .expect
+                .iter()
+                .filter(|e| !snap.contains(e.as_str()))
+                .cloned()
+                .collect();
         }
         if start.elapsed() > t.timeout {
             break missing;
@@ -195,7 +242,10 @@ mod tests {
             let dev = disk_device("pci", 0, ",bootindex=1", ss);
             assert!(dev.contains(&format!("logical_block_size={ss},")), "{dev}");
             assert!(dev.ends_with(&format!("physical_block_size={ss}")), "{dev}");
-            assert!(dev.starts_with("virtio-blk-pci,drive=d0,bootindex=1"), "{dev}");
+            assert!(
+                dev.starts_with("virtio-blk-pci,drive=d0,bootindex=1"),
+                "{dev}"
+            );
         }
     }
 }

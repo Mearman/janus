@@ -12,7 +12,10 @@ fn main() {
         return;
     }
     // SAFETY-relevant: never inherit a caller-controlled PATH for tools run as root.
-    std::env::set_var("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin");
+    std::env::set_var(
+        "PATH",
+        "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+    );
     let stdin = BufReader::new(io::stdin());
     if let Err(e) = janus_core::protocol::serve(stdin, io::stdout()) {
         eprintln!("janus-helper: {e:#}");

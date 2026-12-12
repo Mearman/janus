@@ -79,8 +79,16 @@ pub struct ArchInfo {
     pub binfmt: BinfmtInfo,
 }
 
-const OVMF: &[&str] = &["/usr/share/OVMF/OVMF_CODE_4M.fd", "/usr/share/OVMF/OVMF_CODE.fd", "/usr/share/edk2/ovmf/OVMF_CODE.fd"];
-const OVMF_VARS: &[&str] = &["/usr/share/OVMF/OVMF_VARS_4M.fd", "/usr/share/OVMF/OVMF_VARS.fd", "/usr/share/edk2/ovmf/OVMF_VARS.fd"];
+const OVMF: &[&str] = &[
+    "/usr/share/OVMF/OVMF_CODE_4M.fd",
+    "/usr/share/OVMF/OVMF_CODE.fd",
+    "/usr/share/edk2/ovmf/OVMF_CODE.fd",
+];
+const OVMF_VARS: &[&str] = &[
+    "/usr/share/OVMF/OVMF_VARS_4M.fd",
+    "/usr/share/OVMF/OVMF_VARS.fd",
+    "/usr/share/edk2/ovmf/OVMF_VARS.fd",
+];
 
 pub const INFO: [ArchInfo; 6] = [
     ArchInfo {
@@ -108,7 +116,12 @@ pub const INFO: [ArchInfo; 6] = [
             firmware_package: "ovmf",
             firmware_as_bios: false,
         },
-        binfmt: BinfmtInfo { name: "qemu-x86_64", interpreter: "/usr/bin/qemu-x86_64-static", elf_class: 2, e_machine: [0x3e, 0x00] },
+        binfmt: BinfmtInfo {
+            name: "qemu-x86_64",
+            interpreter: "/usr/bin/qemu-x86_64-static",
+            elf_class: 2,
+            e_machine: [0x3e, 0x00],
+        },
     },
     ArchInfo {
         arch: Arch::Arm64,
@@ -130,12 +143,23 @@ pub const INFO: [ArchInfo; 6] = [
             cpu: "cortex-a72",
             scsi_cdrom: true,
             virtio_mmio: false,
-            code: &["/usr/share/AAVMF/AAVMF_CODE.fd", "/usr/share/edk2/aarch64/QEMU_EFI-pflash.raw"],
-            vars: &["/usr/share/AAVMF/AAVMF_VARS.fd", "/usr/share/edk2/aarch64/vars-template-pflash.raw"],
+            code: &[
+                "/usr/share/AAVMF/AAVMF_CODE.fd",
+                "/usr/share/edk2/aarch64/QEMU_EFI-pflash.raw",
+            ],
+            vars: &[
+                "/usr/share/AAVMF/AAVMF_VARS.fd",
+                "/usr/share/edk2/aarch64/vars-template-pflash.raw",
+            ],
             firmware_package: "qemu-efi-aarch64",
             firmware_as_bios: false,
         },
-        binfmt: BinfmtInfo { name: "qemu-aarch64", interpreter: "/usr/bin/qemu-aarch64-static", elf_class: 2, e_machine: [0xb7, 0x00] },
+        binfmt: BinfmtInfo {
+            name: "qemu-aarch64",
+            interpreter: "/usr/bin/qemu-aarch64-static",
+            elf_class: 2,
+            e_machine: [0xb7, 0x00],
+        },
     },
     ArchInfo {
         arch: Arch::Armhf,
@@ -157,12 +181,23 @@ pub const INFO: [ArchInfo; 6] = [
             cpu: "max",
             scsi_cdrom: true,
             virtio_mmio: true,
-            code: &["/usr/share/AAVMF/AAVMF32_CODE.fd", "/usr/share/edk2/arm/QEMU_EFI-pflash.raw"],
-            vars: &["/usr/share/AAVMF/AAVMF32_VARS.fd", "/usr/share/edk2/arm/vars-template-pflash.raw"],
+            code: &[
+                "/usr/share/AAVMF/AAVMF32_CODE.fd",
+                "/usr/share/edk2/arm/QEMU_EFI-pflash.raw",
+            ],
+            vars: &[
+                "/usr/share/AAVMF/AAVMF32_VARS.fd",
+                "/usr/share/edk2/arm/vars-template-pflash.raw",
+            ],
             firmware_package: "qemu-efi-arm",
             firmware_as_bios: false,
         },
-        binfmt: BinfmtInfo { name: "qemu-arm", interpreter: "/usr/bin/qemu-arm-static", elf_class: 1, e_machine: [0x28, 0x00] },
+        binfmt: BinfmtInfo {
+            name: "qemu-arm",
+            interpreter: "/usr/bin/qemu-arm-static",
+            elf_class: 1,
+            e_machine: [0x28, 0x00],
+        },
     },
     ArchInfo {
         arch: Arch::I386,
@@ -184,12 +219,20 @@ pub const INFO: [ArchInfo; 6] = [
             cpu: "max",
             scsi_cdrom: false,
             virtio_mmio: false,
-            code: &["/usr/share/OVMF/OVMF32_CODE_4M.fd", "/usr/share/OVMF/OVMF32_CODE_4M.secboot.fd"],
+            code: &[
+                "/usr/share/OVMF/OVMF32_CODE_4M.fd",
+                "/usr/share/OVMF/OVMF32_CODE_4M.secboot.fd",
+            ],
             vars: &["/usr/share/OVMF/OVMF32_VARS_4M.fd"],
             firmware_package: "ovmf-ia32",
             firmware_as_bios: false,
         },
-        binfmt: BinfmtInfo { name: "qemu-i386", interpreter: "/usr/bin/qemu-i386-static", elf_class: 1, e_machine: [0x03, 0x00] },
+        binfmt: BinfmtInfo {
+            name: "qemu-i386",
+            interpreter: "/usr/bin/qemu-i386-static",
+            elf_class: 1,
+            e_machine: [0x03, 0x00],
+        },
     },
     ArchInfo {
         arch: Arch::Riscv64,
@@ -212,12 +255,23 @@ pub const INFO: [ArchInfo; 6] = [
             cpu: "rv64",
             scsi_cdrom: true,
             virtio_mmio: false,
-            code: &["/usr/share/qemu-efi-riscv64/RISCV_VIRT_CODE.fd", "/usr/share/edk2/riscv/RISCV_VIRT_CODE.fd"],
-            vars: &["/usr/share/qemu-efi-riscv64/RISCV_VIRT_VARS.fd", "/usr/share/edk2/riscv/RISCV_VIRT_VARS.fd"],
+            code: &[
+                "/usr/share/qemu-efi-riscv64/RISCV_VIRT_CODE.fd",
+                "/usr/share/edk2/riscv/RISCV_VIRT_CODE.fd",
+            ],
+            vars: &[
+                "/usr/share/qemu-efi-riscv64/RISCV_VIRT_VARS.fd",
+                "/usr/share/edk2/riscv/RISCV_VIRT_VARS.fd",
+            ],
             firmware_package: "qemu-efi-riscv64",
             firmware_as_bios: false,
         },
-        binfmt: BinfmtInfo { name: "qemu-riscv64", interpreter: "/usr/bin/qemu-riscv64-static", elf_class: 2, e_machine: [0xf3, 0x00] },
+        binfmt: BinfmtInfo {
+            name: "qemu-riscv64",
+            interpreter: "/usr/bin/qemu-riscv64-static",
+            elf_class: 2,
+            e_machine: [0xf3, 0x00],
+        },
     },
     ArchInfo {
         arch: Arch::Loongarch64,
@@ -239,12 +293,20 @@ pub const INFO: [ArchInfo; 6] = [
             cpu: "la464",
             scsi_cdrom: true,
             virtio_mmio: false,
-            code: &["/usr/share/qemu-efi-loongarch64/QEMU_EFI.fd", "/usr/share/edk2/loongarch64/QEMU_EFI-pflash.raw"],
+            code: &[
+                "/usr/share/qemu-efi-loongarch64/QEMU_EFI.fd",
+                "/usr/share/edk2/loongarch64/QEMU_EFI-pflash.raw",
+            ],
             vars: &[],
             firmware_package: "qemu-efi-loongarch64",
             firmware_as_bios: true,
         },
-        binfmt: BinfmtInfo { name: "qemu-loongarch64", interpreter: "/usr/bin/qemu-loongarch64-static", elf_class: 2, e_machine: [0x02, 0x01] },
+        binfmt: BinfmtInfo {
+            name: "qemu-loongarch64",
+            interpreter: "/usr/bin/qemu-loongarch64-static",
+            elf_class: 2,
+            e_machine: [0x02, 0x01],
+        },
     },
 ];
 
@@ -255,20 +317,33 @@ impl BinfmtInfo {
         magic.push_str(&format!(r"\x{:02x}\x01\x01", self.elf_class));
         magic.push_str(&r"\x00".repeat(9));
         magic.push_str(r"\x02\x00");
-        magic.push_str(&format!(r"\x{:02x}\x{:02x}", self.e_machine[0], self.e_machine[1]));
-        let mask = r"\xff\xff\xff\xff\xff\xff\xff\x00\xff\xff\xff\xff\xff\xff\xff\xff\xfe\xff\xff\xff";
+        magic.push_str(&format!(
+            r"\x{:02x}\x{:02x}",
+            self.e_machine[0], self.e_machine[1]
+        ));
+        let mask =
+            r"\xff\xff\xff\xff\xff\xff\xff\x00\xff\xff\xff\xff\xff\xff\xff\xff\xfe\xff\xff\xff";
         format!(":{}:M::{magic}:{mask}:{}:F", self.name, self.interpreter)
     }
 }
 
 impl Arch {
     /// Every architecture the tool knows.
-    pub const ALL: [Arch; 6] = [Arch::Amd64, Arch::Arm64, Arch::Armhf, Arch::I386, Arch::Riscv64, Arch::Loongarch64];
+    pub const ALL: [Arch; 6] = [
+        Arch::Amd64,
+        Arch::Arm64,
+        Arch::Armhf,
+        Arch::I386,
+        Arch::Riscv64,
+        Arch::Loongarch64,
+    ];
     /// What a build targets when none is requested.
     pub const DEFAULT: [Arch; 2] = [Arch::Amd64, Arch::Arm64];
 
     pub fn info(self) -> &'static ArchInfo {
-        INFO.iter().find(|i| i.arch == self).expect("every architecture has a table entry")
+        INFO.iter()
+            .find(|i| i.arch == self)
+            .expect("every architecture has a table entry")
     }
 
     /// Canonical name.
@@ -336,7 +411,11 @@ impl FromStr for Arch {
             "loongarch64" | "loong64" | "loongarch" => Ok(Arch::Loongarch64),
             other => bail!(
                 "unknown architecture '{other}' (expected one of: {})",
-                Arch::ALL.iter().map(|a| a.name()).collect::<Vec<_>>().join(", ")
+                Arch::ALL
+                    .iter()
+                    .map(|a| a.name())
+                    .collect::<Vec<_>>()
+                    .join(", ")
             ),
         }
     }

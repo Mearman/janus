@@ -111,7 +111,11 @@ impl BuildSpec {
         if !matches!(self.output, Output::Iso { .. }) && self.volume_label.len() > 16 {
             anyhow::bail!("volume label must be at most 16 characters for disk outputs");
         }
-        if !self.volume_label.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
+        if !self
+            .volume_label
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+        {
             anyhow::bail!("volume label may only contain letters, digits, '_' and '-'");
         }
         // These values reach command lines (apt-get, debootstrap); reject anything
@@ -144,14 +148,19 @@ pub fn valid_package_name(p: &str) -> bool {
     let qualifier_ok = p.matches(':').count() <= 1;
     !p.is_empty()
         && qualifier_ok
-        && name.chars().next().is_some_and(|c| c.is_ascii_alphanumeric())
-        && p.chars().all(|c| c.is_ascii_alphanumeric() || "+-.:_".contains(c))
+        && name
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphanumeric())
+        && p.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "+-.:_".contains(c))
 }
 
 fn valid_token(s: &str) -> bool {
     !s.is_empty()
         && s.chars().next().is_some_and(|c| c.is_ascii_alphanumeric())
-        && s.chars().all(|c| c.is_ascii_alphanumeric() || "-._".contains(c))
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-._".contains(c))
 }
 
 #[cfg(test)]
@@ -160,7 +169,13 @@ mod tests {
 
     #[test]
     fn iso_rejects_installed() {
-        let mut s = BuildSpec::new("ubuntu", Output::Iso { path: "x.iso".into() }, "w".into());
+        let mut s = BuildSpec::new(
+            "ubuntu",
+            Output::Iso {
+                path: "x.iso".into(),
+            },
+            "w".into(),
+        );
         assert!(s.validate().is_ok());
         s.persistence = Persistence::Installed;
         assert!(s.validate().is_err());
@@ -168,11 +183,32 @@ mod tests {
 
     #[test]
     fn rejects_values_that_could_inject_options() {
-        let mk = || BuildSpec::new("ubuntu", Output::Iso { path: "x.iso".into() }, "w".into());
+        let mk = || {
+            BuildSpec::new(
+                "ubuntu",
+                Output::Iso {
+                    path: "x.iso".into(),
+                },
+                "w".into(),
+            )
+        };
         let mut s = mk();
-        s.packages = vec!["htop".into(), "libc6-i386".into(), "g++".into(), "libstdc++6:arm64".into()];
+        s.packages = vec![
+            "htop".into(),
+            "libc6-i386".into(),
+            "g++".into(),
+            "libstdc++6:arm64".into(),
+        ];
         assert!(s.validate().is_ok());
-        for bad in ["-oAPT::Foo=1", "--allow-unauthenticated", "a b", "x;rm", "", "../x", "A$(id)"] {
+        for bad in [
+            "-oAPT::Foo=1",
+            "--allow-unauthenticated",
+            "a b",
+            "x;rm",
+            "",
+            "../x",
+            "A$(id)",
+        ] {
             let mut s = mk();
             s.packages = vec![bad.into()];
             assert!(s.validate().is_err(), "accepted package {bad:?}");
@@ -190,7 +226,13 @@ mod tests {
 
     #[test]
     fn roundtrips_json() {
-        let s = BuildSpec::new("debian", Output::Device { path: "/dev/sdz".into() }, "w".into());
+        let s = BuildSpec::new(
+            "debian",
+            Output::Device {
+                path: "/dev/sdz".into(),
+            },
+            "w".into(),
+        );
         let j = serde_json::to_string(&s).unwrap();
         let back: BuildSpec = serde_json::from_str(&j).unwrap();
         assert_eq!(back.output, s.output);

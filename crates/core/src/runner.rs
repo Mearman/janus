@@ -8,8 +8,8 @@
 use crate::event::{Event, Reporter};
 use anyhow::{bail, Context, Result};
 use std::io::{BufRead, BufReader};
-use std::path::Path;
 use std::os::unix::process::CommandExt;
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
@@ -28,7 +28,10 @@ pub struct Cmd {
 
 impl Cmd {
     pub fn new(program: impl Into<String>) -> Self {
-        Self { program: program.into(), ..Default::default() }
+        Self {
+            program: program.into(),
+            ..Default::default()
+        }
     }
     /// Mark as cleanup work that must run even after the build was cancelled.
     pub fn cleanup(mut self) -> Self {
@@ -44,7 +47,8 @@ impl Cmd {
         I: IntoIterator<Item = S>,
         S: AsRef<str>,
     {
-        self.args.extend(it.into_iter().map(|s| s.as_ref().to_string()));
+        self.args
+            .extend(it.into_iter().map(|s| s.as_ref().to_string()));
         self
     }
     pub fn path(self, p: &Path) -> Self {
@@ -89,16 +93,25 @@ pub struct LocalRunner {
 
 impl LocalRunner {
     pub fn with_cancel(cancel: Arc<AtomicBool>) -> Self {
-        Self { cancel: Some(cancel) }
+        Self {
+            cancel: Some(cancel),
+        }
     }
 
     fn cancelled(&self, cmd: &Cmd) -> bool {
-        !cmd.cleanup && self.cancel.as_ref().is_some_and(|c| c.load(Ordering::SeqCst))
+        !cmd.cleanup
+            && self
+                .cancel
+                .as_ref()
+                .is_some_and(|c| c.load(Ordering::SeqCst))
     }
 
     fn spawn(cmd: &Cmd) -> Result<std::process::Child> {
         let mut c = Command::new(&cmd.program);
-        c.args(&cmd.args).stdout(Stdio::piped()).stderr(Stdio::piped()).stdin(Stdio::null());
+        c.args(&cmd.args)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .stdin(Stdio::null());
         // Own process group, so a cancel can stop the whole tree (apt -> dpkg -> ...).
         c.process_group(0);
         for (k, v) in &cmd.env {
@@ -107,14 +120,17 @@ impl LocalRunner {
         if let Some(d) = &cmd.cwd {
             c.current_dir(d);
         }
-        c.spawn().with_context(|| format!("failed to start `{}`", cmd.program))
+        c.spawn()
+            .with_context(|| format!("failed to start `{}`", cmd.program))
     }
 
     fn drive(&self, rep: &dyn Reporter, cmd: &Cmd, capture: bool) -> Result<String> {
         if self.cancelled(cmd) {
             bail!("cancelled");
         }
-        rep.emit(Event::Log { line: format!("$ {}", cmd.display()) });
+        rep.emit(Event::Log {
+            line: format!("$ {}", cmd.display()),
+        });
         let mut child = Self::spawn(cmd)?;
         let stdout = child.stdout.take().unwrap();
         let stderr = child.stderr.take().unwrap();
@@ -214,7 +230,10 @@ mod tests {
         let res = r.run(&rep, &Cmd::new("sh").args(["-c", "sleep 30 & sleep 30"]));
         t.join().unwrap();
         assert!(format!("{:#}", res.unwrap_err()).contains("cancelled"));
-        assert!(start.elapsed() < Duration::from_secs(5), "cancel must be prompt");
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "cancel must be prompt"
+        );
         // New work is refused, but cleanup still runs.
         assert!(r.run(&rep, &Cmd::new("true")).is_err());
         assert!(r.run(&rep, &Cmd::new("true").cleanup()).is_ok());

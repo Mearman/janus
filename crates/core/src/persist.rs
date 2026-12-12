@@ -9,7 +9,12 @@ use std::fs;
 use std::path::Path;
 
 /// Create a file-backed ext4 volume of `size_mib` holding the volume's config.
-pub fn create_volume_image(ctx: &Ctx, path: &Path, size_mib: u64, vol: &PersistVolume) -> Result<()> {
+pub fn create_volume_image(
+    ctx: &Ctx,
+    path: &Path,
+    size_mib: u64,
+    vol: &PersistVolume,
+) -> Result<()> {
     let staging = ctx.spec.workdir.join("persist-staging").join(&vol.label);
     let _ = fs::remove_dir_all(&staging);
     fs::create_dir_all(&staging)?;

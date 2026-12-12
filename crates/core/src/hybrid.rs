@@ -18,7 +18,10 @@ const DEFAULT_SECTOR: u64 = 512;
 /// The logical sector size, in bytes, that the `start=` and `size=` values of an `sfdisk -d` dump
 /// are counted in. sfdisk states it in a `sector-size:` header line and leaves it out for 512.
 pub fn sector_size(sfdisk_dump: &str) -> Result<u64> {
-    let Some(line) = sfdisk_dump.lines().find_map(|l| l.strip_prefix("sector-size:")) else {
+    let Some(line) = sfdisk_dump
+        .lines()
+        .find_map(|l| l.strip_prefix("sector-size:"))
+    else {
         return Ok(DEFAULT_SECTOR);
     };
     match line.trim().parse::<u64>() {
@@ -32,7 +35,9 @@ pub fn sector_size(sfdisk_dump: &str) -> Result<u64> {
 pub fn first_free_sector(sfdisk_dump: &str, sector: u64) -> Result<u64> {
     let mut end = 0u64;
     for line in sfdisk_dump.lines() {
-        let (Some(s), Some(z)) = (field(line, "start="), field(line, "size=")) else { continue };
+        let (Some(s), Some(z)) = (field(line, "start="), field(line, "size=")) else {
+            continue;
+        };
         end = end.max(s + z);
     }
     if end == 0 {
@@ -44,7 +49,12 @@ pub fn first_free_sector(sfdisk_dump: &str, sector: u64) -> Result<u64> {
 
 fn field(line: &str, key: &str) -> Option<u64> {
     let i = line.find(key)? + key.len();
-    line[i..].trim_start().split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()
+    line[i..]
+        .trim_start()
+        .split(|c: char| !c.is_ascii_digit())
+        .next()?
+        .parse()
+        .ok()
 }
 
 /// Add the adapter's persistence volumes for the spec's mode after the ISO.
@@ -75,8 +85,15 @@ pub fn add_persistence(
 
     // The ISO's backup GPT header sits at the end of the ISO; move it to the
     // end of the (larger) target so the space after the ISO is usable.
-    ctx.runner.run(ctx.rep, &Cmd::new("sfdisk").args(["--relocate", "gpt-bak-std"]).path(target))?;
-    let dump = ctx.runner.capture(ctx.rep, &Cmd::new("sfdisk").arg("-d").path(target))?;
+    ctx.runner.run(
+        ctx.rep,
+        &Cmd::new("sfdisk")
+            .args(["--relocate", "gpt-bak-std"])
+            .path(target),
+    )?;
+    let dump = ctx
+        .runner
+        .capture(ctx.rep, &Cmd::new("sfdisk").arg("-d").path(target))?;
     let sector = sector_size(&dump)?;
     let start = first_free_sector(&dump, sector)?;
     let free_mib = size.saturating_sub(start * sector + MIB) / MIB;
@@ -97,7 +114,13 @@ pub fn add_persistence(
     for v in &vols {
         let size_mib = if v.arch.is_some() { each } else { shared };
         let image = disk::volume_image(ctx, &work, v, size_mib)?;
-        parts.push(Part { name: v.label.clone(), guid: LINUX_GUID, size_mib, image, offset_mib: off });
+        parts.push(Part {
+            name: v.label.clone(),
+            guid: LINUX_GUID,
+            size_mib,
+            image,
+            offset_mib: off,
+        });
         off += size_mib;
     }
     let mut script = String::new();
@@ -165,7 +188,10 @@ mod tests {
     #[test]
     fn reads_sector_size_from_the_dump_header() {
         assert_eq!(sector_size(DUMP).unwrap(), 512);
-        assert_eq!(sector_size("label: gpt\nsector-size: 4096\n").unwrap(), 4096);
+        assert_eq!(
+            sector_size("label: gpt\nsector-size: 4096\n").unwrap(),
+            4096
+        );
         assert!(sector_size("sector-size: 0\n").is_err());
         assert!(sector_size("sector-size: 3000\n").is_err());
     }

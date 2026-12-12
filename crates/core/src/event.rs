@@ -9,7 +9,11 @@ use std::sync::Mutex;
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Event {
     /// A new high-level stage began (`index` of `total`, 1-based).
-    Stage { index: usize, total: usize, name: String },
+    Stage {
+        index: usize,
+        total: usize,
+        name: String,
+    },
     /// A line of output from a subprocess or a note from the builder.
     Log { line: String },
     /// Something was skipped or degraded but the build continues.
