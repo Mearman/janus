@@ -102,7 +102,7 @@ firmware (`janus doctor` lists what is found):
 | amd64 | `ovmf` | |
 | arm64 | `qemu-efi-aarch64` | |
 | armhf | `qemu-efi-arm` | not in Ubuntu 26.04's archive; Debian's `qemu-efi-arm` is architecture-independent and installs there with `dpkg -i` |
-| i386 | `ovmf-ia32` | the plain image is used; the Secure Boot one faults without SMM |
+| i386 | `ovmf-ia32` | the plain image is used; the Secure Boot one faults without SMM. Not in Ubuntu 26.04's archive: Debian's `ovmf-ia32` is architecture-independent and installs there with `dpkg -i`. |
 | riscv64 | `qemu-efi-riscv64` | machine runs with `acpi=off` so the firmware passes a device tree |
 | loongarch64 | `qemu-efi-loongarch64` (`/usr/share/qemu-efi-loongarch64/QEMU_EFI.fd`) | Debian builds this edk2 image from source; the package is architecture-independent, so on Ubuntu 26.04 it installs with `dpkg -i` from deb.debian.org's `pool/main/e/edk2/`. QEMU loads it with `-bios`. The `scripts/e2e-arch.sh loongarch64` checks (boot, data-only and full persistence) pass with it. Not yet booted on real hardware. |
 
