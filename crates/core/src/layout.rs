@@ -75,7 +75,6 @@ pub fn grub_cfg(
         s.push_str("set janus_long=\nif [ \"$grub_platform\" = \"pc\" ]; then\n  insmod cpuid\n  if cpuid -l; then\n    set janus_long=1\n  fi\nfi\n");
         s.push_str("if [ \"$janus_long\" = \"1\" ]; then\n");
         s.push_str(&entry(Arch::Amd64));
-        s.push_str("el");
     }
     let mut first = !bios_amd64;
     for (arch, _) in archs {
@@ -147,6 +146,14 @@ mod tests {
             &[(Arch::Amd64, arts()), (Arch::I386, arts())],
         );
         assert!(!both.contains("&&"), "GRUB scripts have no &&: {both}");
+        assert!(!both.contains("elel"), "doubled else: {both}");
+        // Every branch after the first is an `elif`, and the last is the `else`.
+        assert!(
+            both.lines()
+                .filter(|l| l.starts_with("el"))
+                .all(|l| l.starts_with("elif [")),
+            "{both}"
+        );
         assert!(both.contains("cpuid -l"));
         assert!(both.contains("$janus_long\" = \"1\""));
         // Every `if` is closed and the amd64 entry comes before the i386 one, so long mode wins.
