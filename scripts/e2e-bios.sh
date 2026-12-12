@@ -23,7 +23,7 @@ boot() { # name arch firmware(bios|uefi) log boot-args...
   local name=$1 arch=$2 fw=$3 log=$WORK/$4.log; shift 4
   local flag=""; [ "$fw" = bios ] && flag=--bios
   local out
-  if out=$("$JANUS" test-boot --distro "$DISTRO" --arch "$arch" $flag --timeout "$TIMEOUT" --log "$log" "$@" 2>&1); then
+  if out=$("$JANUS" test-boot --arch "$arch" $flag --timeout "$TIMEOUT" --log "$log" "$@" 2>&1); then
     echo "  ok    $name"
   elif [ "$fw" = uefi ] && grep -q "UEFI firmware for .* not found" <<<"$out"; then
     # Some distributions do not package this architecture's UEFI firmware; say so rather than pass or fail.

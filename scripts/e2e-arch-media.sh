@@ -31,7 +31,7 @@ case "$ARCH" in
   *) echo "unknown architecture $ARCH"; exit 2 ;;
 esac
 check() { if grep -aq -- "$3" "$2"; then echo "  ok    $1"; else echo "  FAIL  $1 (expected: $3)"; fail=1; fi; }
-boot_disk() { "$JANUS" test-boot --distro "$DISTRO" --arch "$1" --disk "$3" --timeout "$TIMEOUT" --log "$2" >/dev/null 2>&1 || true; }
+boot_disk() { "$JANUS" test-boot --arch "$1" --disk "$3" --timeout "$TIMEOUT" --log "$2" >/dev/null 2>&1 || true; }
 part_cat() { # img n path
   local img=$1 n=$2 path=$3 line st sz tmp
   line=$(sfdisk -d "$img" | grep "^$img$n ")

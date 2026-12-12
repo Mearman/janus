@@ -137,11 +137,6 @@ pub trait OsAdapter: Send + Sync {
         out: &Path,
     ) -> Result<BootArtifacts>;
 
-    /// A QEMU CPU model to boot `arch` under in place of the architecture's default, for a distribution whose kernel does not start under it.
-    fn qemu_cpu(&self, _arch: Arch) -> Option<&'static str> {
-        None
-    }
-
     /// Kernel command line for the live system of `arch`, whose files sit in
     /// `/<media_dir>` on the boot medium.
     fn live_cmdline(&self, arch: Arch, media_dir: &str, persistence: Persistence) -> String;
