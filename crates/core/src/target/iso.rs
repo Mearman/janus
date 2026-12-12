@@ -37,12 +37,25 @@ pub fn build(ctx: &Ctx, adapter: &dyn OsAdapter, inputs: &[ArchInput], out: &Pat
     ctx.runner.run(
         ctx.rep,
         &Cmd::new("xorriso")
-            .args(["-as", "mkisofs", "-r", "-J", "-joliet-long", "-iso-level", "3", "-V"])
+            .args([
+                "-as",
+                "mkisofs",
+                "-r",
+                "-J",
+                "-joliet-long",
+                "-iso-level",
+                "3",
+                "-V",
+            ])
             .arg(&spec.volume_label)
             .arg("-o")
             .path(out)
             .args(["-partition_offset", "16", "-appended_part_as_gpt"])
-            .args(["-append_partition", "2", "C12A7328-F81F-11D2-BA4B-00A0C93EC93B"])
+            .args([
+                "-append_partition",
+                "2",
+                "C12A7328-F81F-11D2-BA4B-00A0C93EC93B",
+            ])
             .path(&efi_img)
             .args(["-e", "efi.img", "-no-emul-boot"])
             .path(&root),

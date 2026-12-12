@@ -32,13 +32,24 @@ pub fn embedded_cfg(volume_label: &str) -> String {
     )
 }
 
-pub fn grub_cfg(spec: &BuildSpec, adapter: &dyn OsAdapter, archs: &[(Arch, BootArtifacts)]) -> String {
+pub fn grub_cfg(
+    spec: &BuildSpec,
+    adapter: &dyn OsAdapter,
+    archs: &[(Arch, BootArtifacts)],
+) -> String {
     let mut s = String::new();
-    s.push_str(&format!("set timeout={}\nset default=0\n", if spec.selftest { 1 } else { 5 }));
+    s.push_str(&format!(
+        "set timeout={}\nset default=0\n",
+        if spec.selftest { 1 } else { 5 }
+    ));
     if spec.selftest {
         // Make the boot menu visible on a serial console. Only the x86 ports
         // need this; other firmware already routes its console there.
-        let x86: Vec<_> = crate::arch::INFO.iter().filter(|i| i.grub_serial).map(|i| format!("\"$grub_cpu\" = \"{}\"", i.grub_cpu)).collect();
+        let x86: Vec<_> = crate::arch::INFO
+            .iter()
+            .filter(|i| i.grub_serial)
+            .map(|i| format!("\"$grub_cpu\" = \"{}\"", i.grub_cpu))
+            .collect();
         s.push_str(&format!(
             "if [ {} ]; then\n  serial --unit=0 --speed=115200\n  terminal_input serial console\n  terminal_output serial console\nfi\n",
             x86.join(" -o ")
@@ -73,15 +84,29 @@ mod tests {
     use std::path::PathBuf;
 
     fn arts() -> BootArtifacts {
-        BootArtifacts { kernel: PathBuf::new(), initrd: PathBuf::new(), grub_modules: PathBuf::new() }
+        BootArtifacts {
+            kernel: PathBuf::new(),
+            initrd: PathBuf::new(),
+            grub_modules: PathBuf::new(),
+        }
     }
 
     #[test]
     fn one_config_selects_by_cpu() {
-        let mut spec = BuildSpec::new("ubuntu", Output::Iso { path: "x.iso".into() }, "w".into());
+        let mut spec = BuildSpec::new(
+            "ubuntu",
+            Output::Iso {
+                path: "x.iso".into(),
+            },
+            "w".into(),
+        );
         spec.persistence = Persistence::DataOnly;
         let ad = adapters::get("ubuntu").unwrap();
-        let cfg = grub_cfg(&spec, ad.as_ref(), &[(Arch::Amd64, arts()), (Arch::Arm64, arts())]);
+        let cfg = grub_cfg(
+            &spec,
+            ad.as_ref(),
+            &[(Arch::Amd64, arts()), (Arch::Arm64, arts())],
+        );
         assert!(cfg.contains("$grub_cpu\" = \"x86_64\""));
         assert!(cfg.contains("elif [ \"$grub_cpu\" = \"arm64\""));
         assert!(cfg.contains("/live-amd64/vmlinuz"));
@@ -91,10 +116,21 @@ mod tests {
 
     #[test]
     fn installed_mode_boots_from_labelled_root() {
-        let mut spec = BuildSpec::new("ubuntu", Output::Image { path: "x.img".into(), size_mib: 2048 }, "w".into());
+        let mut spec = BuildSpec::new(
+            "ubuntu",
+            Output::Image {
+                path: "x.img".into(),
+                size_mib: 2048,
+            },
+            "w".into(),
+        );
         spec.persistence = Persistence::Installed;
         let ad = adapters::get("ubuntu").unwrap();
-        let cfg = grub_cfg(&spec, ad.as_ref(), &[(Arch::Amd64, arts()), (Arch::Arm64, arts())]);
+        let cfg = grub_cfg(
+            &spec,
+            ad.as_ref(),
+            &[(Arch::Amd64, arts()), (Arch::Arm64, arts())],
+        );
         assert!(cfg.contains("root=LABEL=root-amd64"));
         assert!(cfg.contains("root=LABEL=root-arm64"));
         assert!(!cfg.contains("boot=live"));
@@ -103,7 +139,10 @@ mod tests {
     #[test]
     fn embedded_config_is_robust() {
         let c = embedded_cfg("JANUS_LIVE");
-        assert!(!c.contains("prefix"), "overriding prefix hides the built-in modules");
+        assert!(
+            !c.contains("prefix"),
+            "overriding prefix hides the built-in modules"
+        );
         assert!(c.contains("--label JANUS_LIVE"));
         for m in ["ext2", "iso9660", "fat", "part_gpt"] {
             assert!(c.contains(&format!("insmod {m}")), "missing insmod {m}");
@@ -117,7 +156,13 @@ mod tests {
 
     #[test]
     fn single_arch_config_has_fallback() {
-        let spec = BuildSpec::new("ubuntu", Output::Iso { path: "x.iso".into() }, "w".into());
+        let spec = BuildSpec::new(
+            "ubuntu",
+            Output::Iso {
+                path: "x.iso".into(),
+            },
+            "w".into(),
+        );
         let ad = adapters::get("ubuntu").unwrap();
         let cfg = grub_cfg(&spec, ad.as_ref(), &[(Arch::Arm64, arts())]);
         assert!(!cfg.contains("live-amd64"));

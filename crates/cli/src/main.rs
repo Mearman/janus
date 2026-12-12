@@ -12,7 +12,11 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 #[derive(Parser)]
-#[command(name = "janus", version, about = "Build multi-architecture bootable Linux media")]
+#[command(
+    name = "janus",
+    version,
+    about = "Build multi-architecture bootable Linux media"
+)]
 struct Cli {
     /// Print every command and its output (always written to the log file).
     #[arg(short, long, global = true)]
@@ -221,7 +225,10 @@ fn reporter(verbose: bool, log: Option<PathBuf>) -> Result<CliReporter> {
         }
         None => None,
     };
-    Ok(CliReporter { verbose, log: Mutex::new(file) })
+    Ok(CliReporter {
+        verbose,
+        log: Mutex::new(file),
+    })
 }
 
 fn doctor() -> Result<()> {
@@ -248,7 +255,10 @@ fn doctor() -> Result<()> {
     }
     match host::host_arch() {
         Some(h) => println!("host architecture: {h}"),
-        None => println!("host architecture: unsupported ({})", std::env::consts::ARCH),
+        None => println!(
+            "host architecture: unsupported ({})",
+            std::env::consts::ARCH
+        ),
     }
     if bad {
         bail!("some required tools are missing");
@@ -259,7 +269,10 @@ fn doctor() -> Result<()> {
 fn build(verbose: bool, a: BuildArgs) -> Result<()> {
     let output = match (a.iso, a.image, a.device) {
         (Some(path), None, None) => Output::Iso { path },
-        (None, Some(path), None) => Output::Image { path, size_mib: a.size_mib },
+        (None, Some(path), None) => Output::Image {
+            path,
+            size_mib: a.size_mib,
+        },
         (None, None, Some(path)) => Output::Device { path },
         _ => bail!("choose exactly one output: --iso <path>, --image <path> or --device <dev>"),
     };
@@ -275,7 +288,8 @@ fn build(verbose: bool, a: BuildArgs) -> Result<()> {
     spec.volume_label = a.label;
     spec.packages = a.packages;
     if let Some(f) = a.packages_file {
-        let text = std::fs::read_to_string(&f).with_context(|| format!("reading {}", f.display()))?;
+        let text =
+            std::fs::read_to_string(&f).with_context(|| format!("reading {}", f.display()))?;
         spec.packages.extend(
             text.lines()
                 .map(|l| l.split('#').next().unwrap_or("").trim())
@@ -287,8 +301,13 @@ fn build(verbose: bool, a: BuildArgs) -> Result<()> {
         // The helper validates paths strictly, so hand it absolute ones.
         spec.workdir = std::path::absolute(&spec.workdir)?;
         spec.output = match spec.output {
-            Output::Iso { path } => Output::Iso { path: std::path::absolute(path)? },
-            Output::Image { path, size_mib } => Output::Image { path: std::path::absolute(path)?, size_mib },
+            Output::Iso { path } => Output::Iso {
+                path: std::path::absolute(path)?,
+            },
+            Output::Image { path, size_mib } => Output::Image {
+                path: std::path::absolute(path)?,
+                size_mib,
+            },
             d => d,
         };
         let mut cmd: Vec<String> = Vec::new();
@@ -343,13 +362,19 @@ fn persist_cmd(verbose: bool, a: PersistArgs) -> Result<()> {
     std::fs::create_dir_all(&a.out_dir)?;
     let mut spec = BuildSpec::new(
         &a.distro,
-        Output::Iso { path: a.out_dir.join("unused.iso") },
+        Output::Iso {
+            path: a.out_dir.join("unused.iso"),
+        },
         a.out_dir.join("work"),
     );
     spec.archs = a.arch.clone();
     spec.persistence = a.persistence;
     let adapter = adapter::get(&a.distro)?;
-    let ctx = Ctx { runner: &LocalRunner::default(), rep: &rep, spec: &spec };
+    let ctx = Ctx {
+        runner: &LocalRunner::default(),
+        rep: &rep,
+        spec: &spec,
+    };
     let vols = adapter.persistence_volumes(a.persistence, &a.arch);
     if vols.is_empty() {
         println!("persistence mode needs no volumes");
@@ -366,7 +391,9 @@ fn persist_add(verbose: bool, a: PersistAddArgs) -> Result<()> {
     let rep = reporter(verbose, None)?;
     let mut spec = BuildSpec::new(
         &a.distro,
-        Output::Iso { path: a.target.clone() },
+        Output::Iso {
+            path: a.target.clone(),
+        },
         a.workdir.clone(),
     );
     spec.archs = a.arch;
@@ -374,8 +401,13 @@ fn persist_add(verbose: bool, a: PersistAddArgs) -> Result<()> {
     spec.data_size_mib = a.data_size_mib;
     spec.confirmed_device = a.yes_modify;
     let adapter = adapter::get(&a.distro)?;
-    let ctx = Ctx { runner: &LocalRunner::default(), rep: &rep, spec: &spec };
-    let names = janus_core::hybrid::add_persistence(&ctx, adapter.as_ref(), &a.target, a.grow_to_mib)?;
+    let ctx = Ctx {
+        runner: &LocalRunner::default(),
+        rep: &rep,
+        spec: &spec,
+    };
+    let names =
+        janus_core::hybrid::add_persistence(&ctx, adapter.as_ref(), &a.target, a.grow_to_mib)?;
     println!("added partitions: {}", names.join(", "));
     Ok(())
 }

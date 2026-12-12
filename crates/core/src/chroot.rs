@@ -14,7 +14,12 @@ pub struct Chroot<'a> {
 
 impl<'a> Chroot<'a> {
     pub fn enter(runner: &'a dyn Runner, rep: &'a dyn Reporter, root: &Path) -> Result<Self> {
-        let mut c = Chroot { root: root.to_path_buf(), runner, rep, mounted: Vec::new() };
+        let mut c = Chroot {
+            root: root.to_path_buf(),
+            runner,
+            rep,
+            mounted: Vec::new(),
+        };
         for (src, rel, kind) in [
             ("proc", "proc", "proc"),
             ("sysfs", "sys", "sysfs"),
@@ -50,7 +55,10 @@ impl<'a> Chroot<'a> {
             .args(args)
             .env("DEBIAN_FRONTEND", "noninteractive")
             .env("LANG", "C.UTF-8")
-            .env("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
+            .env(
+                "PATH",
+                "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+            )
     }
 
     pub fn root(&self) -> &Path {
@@ -61,7 +69,10 @@ impl<'a> Chroot<'a> {
 impl Drop for Chroot<'_> {
     fn drop(&mut self) {
         for target in self.mounted.iter().rev() {
-            let _ = self.runner.run(self.rep, &Cmd::new("umount").arg("-l").path(target).cleanup());
+            let _ = self.runner.run(
+                self.rep,
+                &Cmd::new("umount").arg("-l").path(target).cleanup(),
+            );
         }
     }
 }

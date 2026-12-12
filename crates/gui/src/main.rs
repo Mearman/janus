@@ -5,7 +5,7 @@ mod job;
 mod model;
 mod ui;
 
-use gpui::{px, size, App, Bounds, WindowBounds, WindowOptions, prelude::*};
+use gpui::{prelude::*, px, size, App, Bounds, WindowBounds, WindowOptions};
 use gpui_platform::application;
 
 fn main() {
@@ -13,7 +13,10 @@ fn main() {
     application().run(|cx: &mut App| {
         let bounds = Bounds::centered(None, size(px(1180.), px(820.)), cx);
         cx.open_window(
-            WindowOptions { window_bounds: Some(WindowBounds::Windowed(bounds)), ..Default::default() },
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                ..Default::default()
+            },
             |_, cx| cx.new(ui::JanusApp::new),
         )
         .detach_and_log_err(cx);

@@ -76,10 +76,7 @@ pub fn sfdisk_script(parts: &[Part]) -> String {
     for p in parts {
         s.push_str(&format!(
             "start={}MiB, size={}MiB, type={}, name=\"{}\"\n",
-            p.offset_mib,
-            p.size_mib,
-            p.guid,
-            p.name
+            p.offset_mib, p.size_mib, p.guid, p.name
         ));
     }
     s
@@ -94,11 +91,19 @@ fn make_ext4(ctx: &Ctx, path: &Path, size_mib: u64, label: &str, src: &Path) -> 
     drop(f);
     ctx.runner.run(
         ctx.rep,
-        &Cmd::new("mkfs.ext4").args(["-q", "-F", "-L", label, "-d"]).path(src).path(path),
+        &Cmd::new("mkfs.ext4")
+            .args(["-q", "-F", "-L", label, "-d"])
+            .path(src)
+            .path(path),
     )
 }
 
-pub(crate) fn volume_image(ctx: &Ctx, dir: &Path, vol: &PersistVolume, size_mib: u64) -> Result<PathBuf> {
+pub(crate) fn volume_image(
+    ctx: &Ctx,
+    dir: &Path,
+    vol: &PersistVolume,
+    size_mib: u64,
+) -> Result<PathBuf> {
     let staging = dir.join(format!("vol-{}", vol.label));
     let _ = fs::remove_dir_all(&staging);
     fs::create_dir_all(&staging)?;
@@ -120,9 +125,13 @@ pub fn build(ctx: &Ctx, adapter: &dyn OsAdapter, inputs: &[ArchInput]) -> Result
 
     // Decide the target size up front so a bad device is refused before any work.
     let (is_device, target_bytes) = match &spec.output {
-        Output::Device { path } => {
-            (true, Some(device::check_writable(path, spec.confirmed_device.as_deref())?))
-        }
+        Output::Device { path } => (
+            true,
+            Some(device::check_writable(
+                path,
+                spec.confirmed_device.as_deref(),
+            )?),
+        ),
         Output::Image { size_mib, .. } => (false, Some(size_mib * MIB)),
         Output::Iso { .. } => unreachable!(),
     };
@@ -145,7 +154,13 @@ pub fn build(ctx: &Ctx, adapter: &dyn OsAdapter, inputs: &[ArchInput]) -> Result
     make_ext4(ctx, &live_img, live_mib, &spec.volume_label, &live_root)?;
 
     let mut parts = vec![
-        Part { name: "ESP".into(), guid: ESP_GUID, size_mib: esp_mib, image: esp_img, offset_mib: 0 },
+        Part {
+            name: "ESP".into(),
+            guid: ESP_GUID,
+            size_mib: esp_mib,
+            image: esp_img,
+            offset_mib: 0,
+        },
         Part {
             name: spec.volume_label.clone(),
             guid: LINUX_GUID,
@@ -185,7 +200,10 @@ pub fn build(ctx: &Ctx, adapter: &dyn OsAdapter, inputs: &[ArchInput]) -> Result
         }
         Some(bytes) => {
             if bytes / MIB < fixed {
-                bail!("target is too small: at least {fixed} MiB needed, {} MiB available", bytes / MIB);
+                bail!(
+                    "target is too small: at least {fixed} MiB needed, {} MiB available",
+                    bytes / MIB
+                );
             }
             0
         }
@@ -203,14 +221,33 @@ pub fn build(ctx: &Ctx, adapter: &dyn OsAdapter, inputs: &[ArchInput]) -> Result
             &cmds,
             format!("rm /etc/fstab\nwrite {} /etc/fstab\n", fstab.display()),
         )?;
-        ctx.runner.run(ctx.rep, &Cmd::new("debugfs").arg("-w").arg("-f").path(&cmds).path(&img))?;
-        parts.push(Part { name: label, guid: LINUX_GUID, size_mib: *mib, image: img, offset_mib: 0 });
+        ctx.runner.run(
+            ctx.rep,
+            &Cmd::new("debugfs")
+                .arg("-w")
+                .arg("-f")
+                .path(&cmds)
+                .path(&img),
+        )?;
+        parts.push(Part {
+            name: label,
+            guid: LINUX_GUID,
+            size_mib: *mib,
+            image: img,
+            offset_mib: 0,
+        });
     }
     if installed {
         // The shared home starts as a copy of the first architecture's /home
         // (both builds create the same users with the same ids).
         let img = work.join("home.img");
-        make_ext4(ctx, &img, shared_mib, adapter::HOME_LABEL, &inputs[0].rootfs.join("home"))?;
+        make_ext4(
+            ctx,
+            &img,
+            shared_mib,
+            adapter::HOME_LABEL,
+            &inputs[0].rootfs.join("home"),
+        )?;
         parts.push(Part {
             name: adapter::HOME_LABEL.into(),
             guid: LINUX_GUID,
@@ -222,13 +259,25 @@ pub fn build(ctx: &Ctx, adapter: &dyn OsAdapter, inputs: &[ArchInput]) -> Result
     for v in &vols {
         let size = if v.arch.is_some() { each } else { shared_mib };
         let img = volume_image(ctx, &work, v, size)?;
-        parts.push(Part { name: v.label.clone(), guid: LINUX_GUID, size_mib: size, image: img, offset_mib: 0 });
+        parts.push(Part {
+            name: v.label.clone(),
+            guid: LINUX_GUID,
+            size_mib: size,
+            image: img,
+            offset_mib: 0,
+        });
     }
 
     let used_mib = assign_offsets(&mut parts);
-    let total_mib = target_bytes.map(|b| b / MIB).unwrap_or(used_mib).max(used_mib);
+    let total_mib = target_bytes
+        .map(|b| b / MIB)
+        .unwrap_or(used_mib)
+        .max(used_mib);
     ctx.rep.emit(Event::Log {
-        line: format!("disk layout: {} partitions, {used_mib} MiB used of {total_mib} MiB", parts.len()),
+        line: format!(
+            "disk layout: {} partitions, {used_mib} MiB used of {total_mib} MiB",
+            parts.len()
+        ),
     });
 
     // 3. Partition table and contents.
@@ -281,7 +330,13 @@ mod tests {
     use super::*;
 
     fn p(name: &str, size: u64) -> Part {
-        Part { name: name.into(), guid: LINUX_GUID, size_mib: size, image: PathBuf::new(), offset_mib: 0 }
+        Part {
+            name: name.into(),
+            guid: LINUX_GUID,
+            size_mib: size,
+            image: PathBuf::new(),
+            offset_mib: 0,
+        }
     }
 
     #[test]

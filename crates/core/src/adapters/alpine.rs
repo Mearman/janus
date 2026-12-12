@@ -27,19 +27,32 @@ pub struct Alpine;
 
 impl Alpine {
     fn release(&self, ctx: &Ctx) -> String {
-        ctx.spec.suite.clone().unwrap_or_else(|| self.default_suite().to_string())
+        ctx.spec
+            .suite
+            .clone()
+            .unwrap_or_else(|| self.default_suite().to_string())
     }
 
     fn mirror(&self, ctx: &Ctx) -> String {
-        ctx.spec.mirror.clone().unwrap_or_else(|| DEFAULT_MIRROR.to_string())
+        ctx.spec
+            .mirror
+            .clone()
+            .unwrap_or_else(|| DEFAULT_MIRROR.to_string())
     }
 
     fn repo_base(&self, ctx: &Ctx) -> String {
-        format!("{}/{}", self.mirror(ctx).trim_end_matches('/'), self.release(ctx))
+        format!(
+            "{}/{}",
+            self.mirror(ctx).trim_end_matches('/'),
+            self.release(ctx)
+        )
     }
 
     fn kernel(&self, ctx: &Ctx) -> String {
-        ctx.spec.kernel_package.clone().unwrap_or_else(|| "linux-lts".into())
+        ctx.spec
+            .kernel_package
+            .clone()
+            .unwrap_or_else(|| "linux-lts".into())
     }
 }
 
@@ -68,7 +81,14 @@ fn apk_arch(arch: Arch) -> &'static str {
 
 /// Download and unpack `package` (a `.apk`, which is a gzip'd tar) for `arch`
 /// into `dest`, using `cache` for the download.
-fn fetch_apk(ctx: &Ctx, repo: &str, arch: &str, package: &str, cache: &Path, dest: &Path) -> Result<()> {
+fn fetch_apk(
+    ctx: &Ctx,
+    repo: &str,
+    arch: &str,
+    package: &str,
+    cache: &Path,
+    dest: &Path,
+) -> Result<()> {
     let index_url = format!("{repo}/main/{arch}/APKINDEX.tar.gz");
     let index = ctx.runner.capture(
         ctx.rep,
@@ -98,7 +118,12 @@ fn fetch_apk(ctx: &Ctx, repo: &str, arch: &str, package: &str, cache: &Path, des
     // reports once per member; `no-unknown-keyword` silences exactly that warning class.
     ctx.runner.run(
         ctx.rep,
-        &Cmd::new("tar").arg("--warning=no-unknown-keyword").arg("-xzf").path(&file).arg("-C").path(dest),
+        &Cmd::new("tar")
+            .arg("--warning=no-unknown-keyword")
+            .arg("-xzf")
+            .path(&file)
+            .arg("-C")
+            .path(dest),
     )
 }
 
@@ -125,7 +150,9 @@ impl OsAdapter for Alpine {
 
     fn cache_key(&self) -> String {
         // The initramfs embeds this script, so a change must rebuild cached systems.
-        let h = INIT_SCRIPT.bytes().fold(0xcbf29ce484222325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3));
+        let h = INIT_SCRIPT.bytes().fold(0xcbf29ce484222325u64, |h, b| {
+            (h ^ b as u64).wrapping_mul(0x100000001b3)
+        });
         format!("init-{h:016x}")
     }
 
@@ -141,7 +168,14 @@ impl OsAdapter for Alpine {
         let keys = cache.join(format!("keys-{}", arch.apk()));
         if !tools.join("sbin/apk.static").exists() {
             let _ = fs::remove_dir_all(&tools);
-            fetch_apk(ctx, &repo, apk_arch(host_arch), "apk-tools-static", &cache, &tools)?;
+            fetch_apk(
+                ctx,
+                &repo,
+                apk_arch(host_arch),
+                "apk-tools-static",
+                &cache,
+                &tools,
+            )?;
         }
         if !keys.exists() {
             fetch_apk(ctx, &repo, apk_arch(arch), "alpine-keys", &cache, &keys)?;
@@ -151,7 +185,9 @@ impl OsAdapter for Alpine {
         let key_dir = dest.join("etc/apk/keys");
         fs::create_dir_all(&key_dir)?;
         let arch_keys = keys.join("usr/share/apk/keys").join(arch.apk());
-        for e in fs::read_dir(&arch_keys).with_context(|| format!("reading {}", arch_keys.display()))? {
+        for e in
+            fs::read_dir(&arch_keys).with_context(|| format!("reading {}", arch_keys.display()))?
+        {
             let p = e?.path();
             if p.extension().is_some_and(|x| x == "pub") {
                 fs::copy(&p, key_dir.join(p.file_name().unwrap()))?;
@@ -173,7 +209,13 @@ impl OsAdapter for Alpine {
                 .arg(format!("{repo}/main"))
                 .arg("-X")
                 .arg(format!("{repo}/community"))
-                .args(["add", "alpine-base", "mkinitfs", "e2fsprogs", "squashfs-tools"])
+                .args([
+                    "add",
+                    "alpine-base",
+                    "mkinitfs",
+                    "e2fsprogs",
+                    "squashfs-tools",
+                ])
                 .arg(&kernel)
                 .arg(&grub),
         )?;
@@ -191,7 +233,10 @@ impl OsAdapter for Alpine {
         let inittab = fs::read_to_string(rootfs.join("etc/inittab")).unwrap_or_default();
         let line = format!("{tty}::respawn:/sbin/getty -L 115200 {tty} vt100");
         if !inittab.contains(&line) {
-            fs::write(rootfs.join("etc/inittab"), format!("{}\n{line}\n", inittab.trim_end()))?;
+            fs::write(
+                rootfs.join("etc/inittab"),
+                format!("{}\n{line}\n", inittab.trim_end()),
+            )?;
         }
 
         let init_dir = rootfs.join("usr/share/janus");
@@ -271,7 +316,13 @@ impl OsAdapter for Alpine {
         Ok(report)
     }
 
-    fn install_boot(&self, ctx: &Ctx, arch: Arch, rootfs: &Path, out: &Path) -> Result<BootArtifacts> {
+    fn install_boot(
+        &self,
+        ctx: &Ctx,
+        arch: Arch,
+        rootfs: &Path,
+        out: &Path,
+    ) -> Result<BootArtifacts> {
         {
             let ch = Chroot::enter(ctx.runner, ctx.rep, rootfs)?;
             // Our own initramfs, built against the installed kernel's modules.
@@ -306,9 +357,17 @@ impl OsAdapter for Alpine {
         fs::copy(&initrd_src, &initrd)?;
         let modules = rootfs.join("usr/lib/grub").join(arch.grub_platform());
         if !modules.is_dir() {
-            bail!("GRUB modules for {} missing at {}", arch.grub_platform(), modules.display());
+            bail!(
+                "GRUB modules for {} missing at {}",
+                arch.grub_platform(),
+                modules.display()
+            );
         }
-        Ok(BootArtifacts { kernel, initrd, grub_modules: modules })
+        Ok(BootArtifacts {
+            kernel,
+            initrd,
+            grub_modules: modules,
+        })
     }
 
     fn live_cmdline(&self, arch: Arch, media_dir: &str, persistence: Persistence) -> String {
@@ -318,9 +377,10 @@ impl OsAdapter for Alpine {
         );
         match persistence {
             Persistence::DataOnly => c.push_str(&format!(" janus.persist={SHARED_LABEL}")),
-            Persistence::Full => {
-                c.push_str(&format!(" janus.persist={SHARED_LABEL},persist-{}", arch.deb()))
-            }
+            Persistence::Full => c.push_str(&format!(
+                " janus.persist={SHARED_LABEL},persist-{}",
+                arch.deb()
+            )),
             Persistence::None | Persistence::Installed => {}
         }
         c
@@ -356,10 +416,16 @@ fn first_with_prefix(dir: &Path, prefix: &str) -> Result<PathBuf> {
     let mut found: Vec<_> = fs::read_dir(dir)?
         .filter_map(|e| e.ok())
         .map(|e| e.path())
-        .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with(prefix)))
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with(prefix))
+        })
         .collect();
     found.sort();
-    found.pop().with_context(|| format!("no {prefix}* in {}", dir.display()))
+    found
+        .pop()
+        .with_context(|| format!("no {prefix}* in {}", dir.display()))
 }
 
 fn set_mode(p: &Path, mode: u32) -> Result<()> {
@@ -398,9 +464,19 @@ mod tests {
 
     #[test]
     fn finds_exact_package_versions() {
-        assert_eq!(find_package_version(INDEX, "apk-tools-static").as_deref(), Some("3.0.12-r0"));
-        assert_eq!(find_package_version(INDEX, "alpine-base").as_deref(), Some("3.25.0-r0"));
-        assert_eq!(find_package_version(INDEX, "apk"), None, "no prefix matches");
+        assert_eq!(
+            find_package_version(INDEX, "apk-tools-static").as_deref(),
+            Some("3.0.12-r0")
+        );
+        assert_eq!(
+            find_package_version(INDEX, "alpine-base").as_deref(),
+            Some("3.25.0-r0")
+        );
+        assert_eq!(
+            find_package_version(INDEX, "apk"),
+            None,
+            "no prefix matches"
+        );
         assert_eq!(find_package_version("", "x"), None);
     }
 
@@ -411,7 +487,9 @@ mod tests {
         assert!(c.contains("janus.media=/live-arm64"));
         assert!(c.contains("janus.persist=persistence,persist-arm64"));
         assert!(c.contains("console=ttyAMA0"));
-        assert!(!a.live_cmdline(Arch::Amd64, "live-amd64", Persistence::None).contains("persist"));
+        assert!(!a
+            .live_cmdline(Arch::Amd64, "live-amd64", Persistence::None)
+            .contains("persist"));
     }
 
     #[test]
@@ -420,7 +498,12 @@ mod tests {
         // layouts built by core work unchanged.
         let a = Alpine;
         let d = crate::adapters::get("debian").unwrap();
-        for mode in [Persistence::None, Persistence::DataOnly, Persistence::Full, Persistence::Installed] {
+        for mode in [
+            Persistence::None,
+            Persistence::DataOnly,
+            Persistence::Full,
+            Persistence::Installed,
+        ] {
             assert_eq!(
                 a.persistence_volumes(mode, &Arch::ALL),
                 d.persistence_volumes(mode, &Arch::ALL),
@@ -435,10 +518,22 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join("init");
         std::fs::write(&p, INIT_SCRIPT).unwrap();
-        let ok = std::process::Command::new("sh").arg("-n").arg(&p).status().unwrap().success();
+        let ok = std::process::Command::new("sh")
+            .arg("-n")
+            .arg(&p)
+            .status()
+            .unwrap()
+            .success();
         let _ = std::fs::remove_dir_all(&dir);
         assert!(ok, "init script has a syntax error");
-        for needle in ["janus.media=", "janus.persist=", "LABEL=", "switch_root", "union", "persistence.conf"] {
+        for needle in [
+            "janus.media=",
+            "janus.persist=",
+            "LABEL=",
+            "switch_root",
+            "union",
+            "persistence.conf",
+        ] {
             assert!(INIT_SCRIPT.contains(needle), "init script lacks {needle}");
         }
         assert!(!INIT_SCRIPT.contains("[["), "bashism in an ash script");
@@ -446,7 +541,13 @@ mod tests {
 
     #[test]
     fn selftest_prints_the_markers_the_harness_checks() {
-        for m in ["JANUS-BOOT-OK", "JANUS-HOME-SOURCE", "JANUS-HOME-FILE", "JANUS-SYS-FILE", "JANUS-DONE"] {
+        for m in [
+            "JANUS-BOOT-OK",
+            "JANUS-HOME-SOURCE",
+            "JANUS-HOME-FILE",
+            "JANUS-SYS-FILE",
+            "JANUS-DONE",
+        ] {
             assert!(SELFTEST.contains(m));
         }
     }
@@ -456,7 +557,10 @@ mod tests {
         let k = Alpine.cache_key();
         assert!(k.starts_with("init-") && k.len() > 8);
         assert_eq!(k, Alpine.cache_key());
-        assert!(crate::adapters::get("ubuntu").unwrap().cache_key().is_empty());
+        assert!(crate::adapters::get("ubuntu")
+            .unwrap()
+            .cache_key()
+            .is_empty());
     }
 }
 
@@ -469,12 +573,17 @@ impl HostCa {
     const IN_ROOT: &'static str = "/tmp/janus-host-ca.crt";
 
     fn lend(rootfs: &Path) -> Self {
-        let Some(src) = std::env::var_os("SSL_CERT_FILE").map(PathBuf::from).filter(|p| p.is_file())
+        let Some(src) = std::env::var_os("SSL_CERT_FILE")
+            .map(PathBuf::from)
+            .filter(|p| p.is_file())
         else {
             return HostCa(None);
         };
         let dest = rootfs.join(Self::IN_ROOT.trim_start_matches('/'));
-        let placed = dest.parent().map(|d| fs::create_dir_all(d).is_ok()).unwrap_or(false)
+        let placed = dest
+            .parent()
+            .map(|d| fs::create_dir_all(d).is_ok())
+            .unwrap_or(false)
             && fs::copy(&src, &dest).is_ok();
         HostCa(placed.then_some(dest))
     }

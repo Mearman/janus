@@ -95,8 +95,13 @@ pub trait OsAdapter: Send + Sync {
     ) -> Result<SyncReport>;
 
     /// Finalise the initramfs and copy the kernel and initramfs out of the rootfs.
-    fn install_boot(&self, ctx: &Ctx, arch: Arch, rootfs: &Path, out: &Path)
-        -> Result<BootArtifacts>;
+    fn install_boot(
+        &self,
+        ctx: &Ctx,
+        arch: Arch,
+        rootfs: &Path,
+        out: &Path,
+    ) -> Result<BootArtifacts>;
 
     /// Kernel command line for the live system of `arch`, whose files sit in
     /// `/<media_dir>` on the boot medium.
@@ -108,7 +113,10 @@ pub trait OsAdapter: Send + Sync {
     /// Kernel command line for an installed (non-live) system whose root
     /// filesystem has the label `root_label`.
     fn installed_cmdline(&self, arch: Arch, root_label: &str) -> String {
-        format!("root=LABEL={root_label} rw console=tty0 console={}", arch.serial_console())
+        format!(
+            "root=LABEL={root_label} rw console=tty0 console={}",
+            arch.serial_console()
+        )
     }
 
     /// `/etc/fstab` for an installed system: its own root plus the shared home.

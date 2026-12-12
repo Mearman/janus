@@ -27,10 +27,14 @@ pub const SHARED_LABEL: &str = "persistence";
 
 impl DebianFamily {
     pub fn debian() -> Self {
-        Self { flavor: Flavor::Debian }
+        Self {
+            flavor: Flavor::Debian,
+        }
     }
     pub fn ubuntu() -> Self {
-        Self { flavor: Flavor::Ubuntu }
+        Self {
+            flavor: Flavor::Ubuntu,
+        }
     }
 
     fn mirror(&self, ctx: &Ctx, arch: Arch) -> String {
@@ -46,7 +50,10 @@ impl DebianFamily {
     }
 
     fn suite(&self, ctx: &Ctx) -> String {
-        ctx.spec.suite.clone().unwrap_or_else(|| self.default_suite().to_string())
+        ctx.spec
+            .suite
+            .clone()
+            .unwrap_or_else(|| self.default_suite().to_string())
     }
 
     fn kernel_package(&self, ctx: &Ctx, arch: Arch) -> String {
@@ -132,7 +139,10 @@ impl OsAdapter for DebianFamily {
                 .arg(self.mirror(ctx, arch)),
         )?;
 
-        fs::write(dest.join("etc/apt/sources.list"), self.sources_list(ctx, arch))?;
+        fs::write(
+            dest.join("etc/apt/sources.list"),
+            self.sources_list(ctx, arch),
+        )?;
         // Never start services inside the chroot.
         let policy = dest.join("usr/sbin/policy-rc.d");
         fs::write(&policy, "#!/bin/sh\nexit 101\n")?;
@@ -166,12 +176,18 @@ impl OsAdapter for DebianFamily {
 
     fn configure_live(&self, ctx: &Ctx, arch: Arch, rootfs: &Path) -> Result<()> {
         fs::write(rootfs.join("etc/hostname"), "janus\n")?;
-        fs::write(rootfs.join("etc/hosts"), "127.0.0.1 localhost\n127.0.1.1 janus\n")?;
+        fs::write(
+            rootfs.join("etc/hosts"),
+            "127.0.0.1 localhost\n127.0.1.1 janus\n",
+        )?;
 
         // DHCP on any wired interface via systemd-networkd.
         let net = rootfs.join("etc/systemd/network");
         fs::create_dir_all(&net)?;
-        fs::write(net.join("20-wired.network"), "[Match]\nName=en* eth*\n\n[Network]\nDHCP=yes\n")?;
+        fs::write(
+            net.join("20-wired.network"),
+            "[Match]\nName=en* eth*\n\n[Network]\nDHCP=yes\n",
+        )?;
 
         let ch = Chroot::enter(ctx.runner, ctx.rep, rootfs)?;
         if ch.run("id", &["user"]).is_err() {
@@ -183,7 +199,14 @@ impl OsAdapter for DebianFamily {
             "user ALL=(ALL) NOPASSWD:ALL\n",
         )?;
         set_mode(&rootfs.join("etc/sudoers.d/90-janus"), 0o440)?;
-        ch.run("systemctl", &["enable", "systemd-networkd.service", "systemd-resolved.service"])?;
+        ch.run(
+            "systemctl",
+            &[
+                "enable",
+                "systemd-networkd.service",
+                "systemd-resolved.service",
+            ],
+        )?;
 
         // Auto-login on the serial console the hypervisor/firmware exposes.
         let getty = rootfs.join(format!(
@@ -265,11 +288,15 @@ impl OsAdapter for DebianFamily {
                 .filter_map(|e| e.ok())
                 .map(|e| e.path())
                 .filter(|p| {
-                    p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with(prefix))
+                    p.file_name()
+                        .and_then(|n| n.to_str())
+                        .is_some_and(|n| n.starts_with(prefix))
                 })
                 .collect();
             found.sort();
-            found.pop().with_context(|| format!("no {prefix}* in {}", boot.display()))
+            found
+                .pop()
+                .with_context(|| format!("no {prefix}* in {}", boot.display()))
         };
         let kernel_src = newest("vmlinuz-")?;
         let initrd_src = newest("initrd.img-")?;
@@ -282,9 +309,17 @@ impl OsAdapter for DebianFamily {
 
         let modules = rootfs.join("usr/lib/grub").join(arch.grub_platform());
         if !modules.is_dir() {
-            bail!("GRUB modules for {} missing at {}", arch.grub_platform(), modules.display());
+            bail!(
+                "GRUB modules for {} missing at {}",
+                arch.grub_platform(),
+                modules.display()
+            );
         }
-        Ok(BootArtifacts { kernel, initrd, grub_modules: modules })
+        Ok(BootArtifacts {
+            kernel,
+            initrd,
+            grub_modules: modules,
+        })
     }
 
     fn live_cmdline(&self, arch: Arch, media_dir: &str, persistence: Persistence) -> String {
@@ -399,12 +434,21 @@ mod tests {
     #[test]
     fn volumes_per_mode() {
         let a = DebianFamily::debian();
-        assert!(a.persistence_volumes(Persistence::None, &Arch::ALL).is_empty());
-        assert_eq!(a.persistence_volumes(Persistence::DataOnly, &Arch::ALL).len(), 1);
+        assert!(a
+            .persistence_volumes(Persistence::None, &Arch::ALL)
+            .is_empty());
+        assert_eq!(
+            a.persistence_volumes(Persistence::DataOnly, &Arch::ALL)
+                .len(),
+            1
+        );
         let full = a.persistence_volumes(Persistence::Full, &Arch::ALL);
         assert_eq!(full.len(), 1 + Arch::ALL.len());
         // /home must only be on the shared volume.
-        assert!(full.iter().filter(|v| v.conf.contains("/home")).all(|v| v.arch.is_none()));
+        assert!(full
+            .iter()
+            .filter(|v| v.conf.contains("/home"))
+            .all(|v| v.arch.is_none()));
     }
 
     #[test]
@@ -413,17 +457,37 @@ mod tests {
         let d = DebianFamily::debian();
         assert!(u.supports("noble", Arch::Riscv64).is_ok());
         assert!(u.supports("noble", Arch::Armhf).is_ok());
-        assert!(u.supports("noble", Arch::I386).unwrap_err().to_string().contains("i386"));
+        assert!(u
+            .supports("noble", Arch::I386)
+            .unwrap_err()
+            .to_string()
+            .contains("i386"));
         assert!(d.supports("bookworm", Arch::I386).is_ok());
-        assert!(d.supports("bookworm", Arch::Riscv64).unwrap_err().to_string().contains("riscv64"));
+        assert!(d
+            .supports("bookworm", Arch::Riscv64)
+            .unwrap_err()
+            .to_string()
+            .contains("riscv64"));
         assert!(d.supports("trixie", Arch::Riscv64).is_ok());
-        assert!(d.supports("trixie", Arch::Loongarch64).unwrap_err().to_string().contains("alpine"));
+        assert!(d
+            .supports("trixie", Arch::Loongarch64)
+            .unwrap_err()
+            .to_string()
+            .contains("alpine"));
     }
 
     #[test]
     fn mirrors_follow_the_architecture() {
-        let spec = crate::spec::BuildSpec::new("ubuntu", crate::spec::Output::Iso { path: "/x".into() }, "/w".into());
-        let ctx = Ctx { runner: &crate::runner::LocalRunner::default(), rep: &crate::event::NullReporter, spec: &spec };
+        let spec = crate::spec::BuildSpec::new(
+            "ubuntu",
+            crate::spec::Output::Iso { path: "/x".into() },
+            "/w".into(),
+        );
+        let ctx = Ctx {
+            runner: &crate::runner::LocalRunner::default(),
+            rep: &crate::event::NullReporter,
+            spec: &spec,
+        };
         let u = DebianFamily::ubuntu();
         assert!(u.mirror(&ctx, Arch::I386).contains("archive.ubuntu.com"));
         assert!(u.mirror(&ctx, Arch::Riscv64).contains("ports.ubuntu.com"));

@@ -23,8 +23,14 @@ use std::time::Duration;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Request {
-    Build { spec: BuildSpec },
-    PersistAdd { spec: BuildSpec, target: PathBuf, grow_to_mib: Option<u64> },
+    Build {
+        spec: BuildSpec,
+    },
+    PersistAdd {
+        spec: BuildSpec,
+        target: PathBuf,
+        grow_to_mib: Option<u64>,
+    },
     /// Sent by the client while a job runs to stop it.
     Cancel,
 }
@@ -32,14 +38,19 @@ pub enum Request {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "msg", rename_all = "snake_case")]
 pub enum Message {
-    Event { event: Event },
-    Finished { output: Option<String>, error: Option<String> },
+    Event {
+        event: Event,
+    },
+    Finished {
+        output: Option<String>,
+        error: Option<String>,
+    },
 }
 
 /// Directories the helper will never write into or build in.
 const PROTECTED: &[&str] = &[
-    "/bin", "/boot", "/dev", "/etc", "/lib", "/lib32", "/lib64", "/proc", "/run", "/sbin",
-    "/sys", "/usr", "/var/lib", "/var/log",
+    "/bin", "/boot", "/dev", "/etc", "/lib", "/lib32", "/lib64", "/proc", "/run", "/sbin", "/sys",
+    "/usr", "/var/lib", "/var/log",
 ];
 
 /// A path the helper may create files under: absolute, no `..`, not a system directory.
@@ -71,7 +82,9 @@ pub fn validate_request(req: &Request) -> Result<()> {
                     safe_path(path).context("output path")?
                 }
                 Output::Device { path } => {
-                    if !path.starts_with("/dev/") || path.components().any(|c| matches!(c, Component::ParentDir)) {
+                    if !path.starts_with("/dev/")
+                        || path.components().any(|c| matches!(c, Component::ParentDir))
+                    {
                         bail!("device path must be under /dev");
                     }
                     if spec.confirmed_device.as_deref() != Some(path.as_path()) {
@@ -86,7 +99,10 @@ pub fn validate_request(req: &Request) -> Result<()> {
             adapter::get(&spec.distro)?;
             safe_path(&spec.workdir).context("work directory")?;
             if target.starts_with("/dev/") {
-                if target.components().any(|c| matches!(c, Component::ParentDir)) {
+                if target
+                    .components()
+                    .any(|c| matches!(c, Component::ParentDir))
+                {
                     bail!("device path must not contain '..'");
                 }
                 if spec.confirmed_device.as_deref() != Some(target.as_path()) {
@@ -146,7 +162,10 @@ where
                 match input.read_line(&mut buf) {
                     Ok(0) | Err(_) => break,
                     Ok(_) => {
-                        if matches!(serde_json::from_str::<Request>(buf.trim()), Ok(Request::Cancel)) {
+                        if matches!(
+                            serde_json::from_str::<Request>(buf.trim()),
+                            Ok(Request::Cancel)
+                        ) {
                             break;
                         }
                     }
@@ -165,10 +184,20 @@ where
     let rep = Shared(out.clone());
     let runner = LocalRunner::with_cancel(cancel);
     let result: Result<String> = match req {
-        Request::Build { spec } => build::build(&runner, &rep, &spec).map(|p| p.display().to_string()),
-        Request::PersistAdd { spec, target, grow_to_mib } => (|| {
+        Request::Build { spec } => {
+            build::build(&runner, &rep, &spec).map(|p| p.display().to_string())
+        }
+        Request::PersistAdd {
+            spec,
+            target,
+            grow_to_mib,
+        } => (|| {
             let ad = adapter::get(&spec.distro)?;
-            let ctx = adapter::Ctx { runner: &runner, rep: &rep, spec: &spec };
+            let ctx = adapter::Ctx {
+                runner: &runner,
+                rep: &rep,
+                spec: &spec,
+            };
             let names = hybrid::add_persistence(&ctx, ad.as_ref(), &target, grow_to_mib)?;
             Ok(names.join(","))
         })(),
@@ -191,7 +220,9 @@ pub fn run_via_helper(
     rep: &dyn Reporter,
     cancel: Option<Arc<AtomicBool>>,
 ) -> Result<String> {
-    let (prog, args) = helper_cmd.split_first().ok_or_else(|| anyhow!("empty helper command"))?;
+    let (prog, args) = helper_cmd
+        .split_first()
+        .ok_or_else(|| anyhow!("empty helper command"))?;
     let mut child = Command::new(prog)
         .args(args)
         .stdin(Stdio::piped())
@@ -266,7 +297,16 @@ mod tests {
     fn safe_paths() {
         assert!(safe_path(Path::new("/home/me/out.iso")).is_ok());
         assert!(safe_path(Path::new("/var/tmp/janus/out.iso")).is_ok());
-        for bad in ["relative/x", "/etc/passwd", "/usr/bin/x", "/boot/grub/a", "/", "/x", "/home/../etc/x", "/var/lib/dpkg/x"] {
+        for bad in [
+            "relative/x",
+            "/etc/passwd",
+            "/usr/bin/x",
+            "/boot/grub/a",
+            "/",
+            "/x",
+            "/home/../etc/x",
+            "/var/lib/dpkg/x",
+        ] {
             assert!(safe_path(Path::new(bad)).is_err(), "accepted {bad}");
         }
     }
@@ -281,26 +321,36 @@ mod tests {
         s.confirmed_device = Some(dev);
         assert!(validate_request(&Request::Build { spec: s }).is_ok());
         // Device paths outside /dev are refused even if "confirmed".
-        let mut s = spec(Output::Device { path: "/home/me/disk".into() });
+        let mut s = spec(Output::Device {
+            path: "/home/me/disk".into(),
+        });
         s.confirmed_device = Some("/home/me/disk".into());
         assert!(validate_request(&Request::Build { spec: s }).is_err());
     }
 
     #[test]
     fn refuses_unsafe_outputs_and_unknown_distros() {
-        let s = spec(Output::Iso { path: "/etc/cron.d/x.iso".into() });
+        let s = spec(Output::Iso {
+            path: "/etc/cron.d/x.iso".into(),
+        });
         assert!(validate_request(&Request::Build { spec: s }).is_err());
-        let mut s = spec(Output::Iso { path: "/home/me/x.iso".into() });
+        let mut s = spec(Output::Iso {
+            path: "/home/me/x.iso".into(),
+        });
         s.distro = "nope".into();
         assert!(validate_request(&Request::Build { spec: s }).is_err());
-        let mut s = spec(Output::Iso { path: "/home/me/x.iso".into() });
+        let mut s = spec(Output::Iso {
+            path: "/home/me/x.iso".into(),
+        });
         s.persistence = Persistence::Installed;
         assert!(validate_request(&Request::Build { spec: s }).is_err());
     }
 
     #[test]
     fn serve_reports_refusals_as_finished_messages() {
-        let s = spec(Output::Iso { path: "/etc/x.iso".into() });
+        let s = spec(Output::Iso {
+            path: "/etc/x.iso".into(),
+        });
         let line = serde_json::to_string(&Request::Build { spec: s }).unwrap() + "\n";
         let buf = Arc::new(Mutex::new(Vec::<u8>::new()));
         struct W(Arc<Mutex<Vec<u8>>>);
@@ -317,7 +367,10 @@ mod tests {
         let out = String::from_utf8(buf.lock().unwrap().clone()).unwrap();
         let m: Message = serde_json::from_str(out.lines().last().unwrap()).unwrap();
         match m {
-            Message::Finished { output: None, error: Some(e) } => assert!(e.contains("refused"), "{e}"),
+            Message::Finished {
+                output: None,
+                error: Some(e),
+            } => assert!(e.contains("refused"), "{e}"),
             other => panic!("unexpected {other:?}"),
         }
     }
@@ -335,7 +388,11 @@ mod tests {
                 Ok(())
             }
         }
-        serve(Cursor::new(b"{\"op\":\"rm_rf\"}\n".to_vec()), W(buf.clone())).unwrap();
+        serve(
+            Cursor::new(b"{\"op\":\"rm_rf\"}\n".to_vec()),
+            W(buf.clone()),
+        )
+        .unwrap();
         let out = String::from_utf8(buf.lock().unwrap().clone()).unwrap();
         assert!(out.contains("bad request"), "{out}");
     }

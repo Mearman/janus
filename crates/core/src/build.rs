@@ -14,7 +14,13 @@ use std::path::PathBuf;
 
 /// Everything that determines a prepared system; if it changes the cached
 /// rootfs is rebuilt.
-fn fingerprint(spec: &BuildSpec, adapter_id: &str, adapter_key: &str, suite: &str, arch: Arch) -> String {
+fn fingerprint(
+    spec: &BuildSpec,
+    adapter_id: &str,
+    adapter_key: &str,
+    suite: &str,
+    arch: Arch,
+) -> String {
     format!(
         "{adapter_id}|{adapter_key}|{suite}|{arch}|{:?}|{:?}|{:?}|selftest={}|v1",
         spec.packages, spec.kernel_package, spec.mirror, spec.selftest
@@ -24,14 +30,21 @@ fn fingerprint(spec: &BuildSpec, adapter_id: &str, adapter_key: &str, suite: &st
 pub fn build(runner: &dyn Runner, rep: &dyn Reporter, spec: &BuildSpec) -> Result<PathBuf> {
     spec.validate()?;
     let adapter = adapter::get(&spec.distro)?;
-    let suite = spec.suite.clone().unwrap_or_else(|| adapter.default_suite().to_string());
+    let suite = spec
+        .suite
+        .clone()
+        .unwrap_or_else(|| adapter.default_suite().to_string());
     for &arch in &spec.archs {
         adapter.supports(&suite, arch)?;
     }
     let ctx = Ctx { runner, rep, spec };
     let total = spec.archs.len() + 2;
     let stage = |i: usize, name: &str| {
-        rep.emit(Event::Stage { index: i, total, name: name.into() });
+        rep.emit(Event::Stage {
+            index: i,
+            total,
+            name: name.into(),
+        });
     };
 
     stage(1, "Checking host tools");
@@ -52,11 +65,15 @@ pub fn build(runner: &dyn Runner, rep: &dyn Reporter, spec: &BuildSpec) -> Resul
         let marker = spec.workdir.join("rootfs").join(format!("{name}.done"));
         let fp = fingerprint(spec, adapter.id(), &adapter.cache_key(), &suite, arch);
 
-        let cached = fs::read_to_string(&marker).map(|m| m == fp).unwrap_or(false)
+        let cached = fs::read_to_string(&marker)
+            .map(|m| m == fp)
+            .unwrap_or(false)
             && bootdir.join("vmlinuz").exists()
             && bootdir.join("initrd.img").exists();
         let boot = if cached {
-            rep.emit(Event::Log { line: format!("reusing cached {arch} system") });
+            rep.emit(Event::Log {
+                line: format!("reusing cached {arch} system"),
+            });
             // The expensive base is cached; the light live configuration is
             // idempotent and re-applied so changes to it take effect.
             adapter.configure_live(&ctx, arch, &rootfs)?;
@@ -69,7 +86,8 @@ pub fn build(runner: &dyn Runner, rep: &dyn Reporter, spec: &BuildSpec) -> Resul
         } else {
             let _ = fs::remove_file(&marker);
             if rootfs.exists() {
-                fs::remove_dir_all(&rootfs).with_context(|| format!("removing {}", rootfs.display()))?;
+                fs::remove_dir_all(&rootfs)
+                    .with_context(|| format!("removing {}", rootfs.display()))?;
             }
             adapter.fetch_rootfs(&ctx, arch, &rootfs)?;
             adapter.configure_live(&ctx, arch, &rootfs)?;
@@ -92,12 +110,16 @@ pub fn build(runner: &dyn Runner, rep: &dyn Reporter, spec: &BuildSpec) -> Resul
     match &spec.output {
         Output::Iso { path } => {
             iso::build(&ctx, adapter.as_ref(), &inputs, path)?;
-            rep.emit(Event::Done { output: path.display().to_string() });
+            rep.emit(Event::Done {
+                output: path.display().to_string(),
+            });
             Ok(path.clone())
         }
         Output::Image { .. } | Output::Device { .. } => {
             let dest = disk::build(&ctx, adapter.as_ref(), &inputs)?;
-            rep.emit(Event::Done { output: dest.display().to_string() });
+            rep.emit(Event::Done {
+                output: dest.display().to_string(),
+            });
             Ok(dest)
         }
     }

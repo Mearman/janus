@@ -65,7 +65,10 @@ fn stage_tree(
     }
     let pairs: Vec<(Arch, BootArtifacts)> =
         inputs.iter().map(|i| (i.arch, i.boot.clone())).collect();
-    fs::write(root.join("boot/grub/grub.cfg"), layout::grub_cfg(ctx.spec, adapter, &pairs))?;
+    fs::write(
+        root.join("boot/grub/grub.cfg"),
+        layout::grub_cfg(ctx.spec, adapter, &pairs),
+    )?;
 
     // Templates that document (and let tools recreate) the persistence volumes.
     if !with_squashfs {
@@ -112,13 +115,25 @@ pub fn make_esp_image(ctx: &Ctx, path: &Path, size_mib: u64, loaders: &[PathBuf]
     drop(f);
     ctx.runner.run(
         ctx.rep,
-        &Cmd::new("mkfs.vfat").args(["-F", "32", "-s", "1", "-n", "JANUS_ESP"]).path(path),
+        &Cmd::new("mkfs.vfat")
+            .args(["-F", "32", "-s", "1", "-n", "JANUS_ESP"])
+            .path(path),
     )?;
-    ctx.runner.run(ctx.rep, &Cmd::new("mmd").arg("-i").path(path).args(["::/EFI", "::/EFI/BOOT"]))?;
+    ctx.runner.run(
+        ctx.rep,
+        &Cmd::new("mmd")
+            .arg("-i")
+            .path(path)
+            .args(["::/EFI", "::/EFI/BOOT"]),
+    )?;
     for l in loaders {
         ctx.runner.run(
             ctx.rep,
-            &Cmd::new("mcopy").arg("-i").path(path).path(l).arg("::/EFI/BOOT/"),
+            &Cmd::new("mcopy")
+                .arg("-i")
+                .path(path)
+                .path(l)
+                .arg("::/EFI/BOOT/"),
         )?;
     }
     Ok(())
@@ -126,6 +141,9 @@ pub fn make_esp_image(ctx: &Ctx, path: &Path, size_mib: u64, loaders: &[PathBuf]
 
 /// Minimum size of an ESP holding `loaders` (at least 40 MiB so FAT32 is valid).
 pub fn esp_size_mib(loaders: &[PathBuf]) -> u64 {
-    let need: u64 = loaders.iter().map(|l| fs::metadata(l).map(|m| m.len()).unwrap_or(0)).sum();
+    let need: u64 = loaders
+        .iter()
+        .map(|l| fs::metadata(l).map(|m| m.len()).unwrap_or(0))
+        .sum();
     (need / (1024 * 1024) + 8).max(40)
 }

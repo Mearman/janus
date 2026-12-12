@@ -7,9 +7,9 @@ use gpui::{
     SharedString, Window,
 };
 use janus_core::device::{self, BlockDevice};
-use janus_core::Arch;
 use janus_core::event::{Event, NullReporter};
 use janus_core::runner::LocalRunner;
+use janus_core::Arch;
 use std::collections::VecDeque;
 
 // One palette, used everywhere. Text on BG and SURFACE is at least 7:1.
@@ -50,7 +50,12 @@ impl TextField {
     }
 
     /// Apply one key press to a text value. Returns true if it changed.
-    pub fn apply_key(text: &mut String, key: &str, key_char: Option<&str>, paste: Option<&str>) -> bool {
+    pub fn apply_key(
+        text: &mut String,
+        key: &str,
+        key_char: Option<&str>,
+        paste: Option<&str>,
+    ) -> bool {
         if let Some(p) = paste {
             let clean: String = p.chars().filter(|c| !c.is_control()).collect();
             text.push_str(&clean);
@@ -94,14 +99,20 @@ impl Render for TextField {
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _window, cx| {
                 let k = &ev.keystroke;
                 let paste = if (k.modifiers.control || k.modifiers.platform) && k.key == "v" {
-                    cx.read_from_clipboard().and_then(|c: ClipboardItem| c.text())
+                    cx.read_from_clipboard()
+                        .and_then(|c: ClipboardItem| c.text())
                 } else {
                     None
                 };
                 if (k.modifiers.control || k.modifiers.platform) && paste.is_none() {
                     return;
                 }
-                if TextField::apply_key(&mut this.text, &k.key, k.key_char.as_deref(), paste.as_deref()) {
+                if TextField::apply_key(
+                    &mut this.text,
+                    &k.key,
+                    k.key_char.as_deref(),
+                    paste.as_deref(),
+                ) {
                     cx.notify();
                 }
             }))
@@ -141,15 +152,20 @@ impl JanusApp {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let home = std::env::var("HOME").unwrap_or_else(|_| "/home/user".into());
         let form = Form::new(&home);
-        let output_path = cx.new(|cx| TextField::new("out-path", &form.output_path, "/path/to/output.iso", cx));
+        let output_path =
+            cx.new(|cx| TextField::new("out-path", &form.output_path, "/path/to/output.iso", cx));
         let image_size = cx.new(|cx| TextField::new("img-size", &form.image_size_mib, "4096", cx));
-        let packages = cx.new(|cx| TextField::new("packages", "", "e.g. htop vim git (optional)", cx));
-        let confirm = cx.new(|cx| TextField::new("confirm", "", "type the drive path, e.g. /dev/sdb", cx));
+        let packages =
+            cx.new(|cx| TextField::new("packages", "", "e.g. htop vim git (optional)", cx));
+        let confirm =
+            cx.new(|cx| TextField::new("confirm", "", "type the drive path, e.g. /dev/sdb", cx));
         let workdir = cx.new(|cx| TextField::new("workdir", &form.workdir, "/path/to/cache", cx));
 
         // Poll the running job a few times a second.
         cx.spawn(async move |this, cx| loop {
-            cx.background_executor().timer(std::time::Duration::from_millis(120)).await;
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(120))
+                .await;
             if this.update(cx, |this, cx| this.poll(cx)).is_err() {
                 break;
             }
@@ -236,7 +252,10 @@ impl JanusApp {
                     warnings: Vec::new(),
                     result: None,
                 });
-                let helper = self.helper_override.clone().unwrap_or_else(job::helper_command);
+                let helper = self
+                    .helper_override
+                    .clone()
+                    .unwrap_or_else(job::helper_command);
                 self.job = Some(job::start(helper, spec));
             }
         }
@@ -259,7 +278,9 @@ impl JanusApp {
         let mut finished = false;
         while let Ok(u) = job.rx.try_recv() {
             changed = true;
-            let Some(p) = &mut self.progress else { continue };
+            let Some(p) = &mut self.progress else {
+                continue;
+            };
             match u {
                 Update::Event(Event::Stage { index, total, name }) => {
                     p.stage = name;
@@ -300,11 +321,27 @@ fn section(title: &'static str) -> gpui::Div {
         .child(div().text_sm().text_color(rgb(MUTED)).child(title))
 }
 
-fn chip_style(selected: bool, enabled: bool) -> impl Fn(gpui::Stateful<gpui::Div>) -> gpui::Stateful<gpui::Div> {
+fn chip_style(
+    selected: bool,
+    enabled: bool,
+) -> impl Fn(gpui::Stateful<gpui::Div>) -> gpui::Stateful<gpui::Div> {
     move |d| {
-        let d = d.px_3().py_1().rounded_md().border_1().border_color(rgb(if selected { ACCENT } else { BORDER }));
-        let d = if selected { d.bg(rgb(ACCENT)).text_color(rgb(ON_ACCENT)) } else { d.bg(rgb(BG)).text_color(rgb(FG)) };
-        if enabled { d.cursor_pointer() } else { d.opacity(0.4) }
+        let d = d
+            .px_3()
+            .py_1()
+            .rounded_md()
+            .border_1()
+            .border_color(rgb(if selected { ACCENT } else { BORDER }));
+        let d = if selected {
+            d.bg(rgb(ACCENT)).text_color(rgb(ON_ACCENT))
+        } else {
+            d.bg(rgb(BG)).text_color(rgb(FG))
+        };
+        if enabled {
+            d.cursor_pointer()
+        } else {
+            d.opacity(0.4)
+        }
     }
 }
 
@@ -316,19 +353,29 @@ impl Render for JanusApp {
         let can_start = problems.is_empty() && !running && !self.root_blocked;
 
         // Distribution + architectures.
-        let distros: Vec<_> = janus_core::adapters::ids().iter().copied().map(|d| {
-            let sel = self.form.distro == d;
-            chip_style(sel, !running)(div().id(SharedString::from(format!("distro-{d}"))))
-                .child(d)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if !this.running() {
-                        this.form.distro = d.into();
-                        cx.notify();
-                    }
-                }))
-        }).collect();
-        let archs = div().flex().flex_wrap().gap_2().children(Arch::ALL.map(|arch| {
-            chip_style(self.form.has_arch(arch), !running)(div().id(SharedString::from(format!("arch-{arch}"))))
+        let distros: Vec<_> = janus_core::adapters::ids()
+            .iter()
+            .copied()
+            .map(|d| {
+                let sel = self.form.distro == d;
+                chip_style(sel, !running)(div().id(SharedString::from(format!("distro-{d}"))))
+                    .child(d)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if !this.running() {
+                            this.form.distro = d.into();
+                            cx.notify();
+                        }
+                    }))
+            })
+            .collect();
+        let archs = div()
+            .flex()
+            .flex_wrap()
+            .gap_2()
+            .children(Arch::ALL.map(|arch| {
+                chip_style(self.form.has_arch(arch), !running)(
+                    div().id(SharedString::from(format!("arch-{arch}"))),
+                )
                 .child(format!("{arch} ({})", arch.machine()))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if !this.running() {
@@ -336,7 +383,7 @@ impl Render for JanusApp {
                         cx.notify();
                     }
                 }))
-        }));
+            }));
 
         // Output kind.
         let outputs = OutputKind::ALL.map(|k| {
@@ -356,7 +403,12 @@ impl Render for JanusApp {
                 output_section = output_section.child(self.output_path.clone());
                 if self.form.output == OutputKind::Image {
                     output_section = output_section
-                        .child(div().text_sm().text_color(rgb(MUTED)).child("Image size (MiB)"))
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(rgb(MUTED))
+                                .child("Image size (MiB)"),
+                        )
                         .child(self.image_size.clone());
                 }
             }
@@ -384,10 +436,13 @@ impl Render for JanusApp {
                         ),
                 );
                 if let Some(e) = &self.device_error {
-                    output_section = output_section.child(div().text_color(rgb(DANGER)).child(e.clone()));
+                    output_section =
+                        output_section.child(div().text_color(rgb(DANGER)).child(e.clone()));
                 } else if self.devices.is_empty() {
                     output_section = output_section.child(
-                        div().text_color(rgb(MUTED)).child("No drives found. Plug one in and press Refresh."),
+                        div()
+                            .text_color(rgb(MUTED))
+                            .child("No drives found. Plug one in and press Refresh."),
                     );
                 }
                 for (i, dev) in self.devices.iter().enumerate() {
@@ -408,28 +463,31 @@ impl Render for JanusApp {
                         card = card.child(div().text_sm().text_color(rgb(MUTED)).child(line));
                     }
                     if let Err(why) = &selectable {
-                        card = card.child(div().text_sm().text_color(rgb(DANGER)).child(why.clone())).opacity(0.7);
+                        card = card
+                            .child(div().text_sm().text_color(rgb(DANGER)).child(why.clone()))
+                            .opacity(0.7);
                     } else {
                         card = card.cursor_pointer();
                     }
                     let dev_c = dev.clone();
-                    output_section = output_section.child(card.on_click(cx.listener(move |this, _, _, cx| {
-                        if this.running() {
-                            return;
-                        }
-                        match this.form.select_device(&dev_c) {
-                            Ok(()) => {
-                                this.notice = None;
-                                this.confirm.update(cx, |f, _| {
-                                    if f.text != dev_c.path {
-                                        f.text.clear();
-                                    }
-                                });
+                    output_section =
+                        output_section.child(card.on_click(cx.listener(move |this, _, _, cx| {
+                            if this.running() {
+                                return;
                             }
-                            Err(e) => this.notice = Some(e),
-                        }
-                        cx.notify();
-                    })));
+                            match this.form.select_device(&dev_c) {
+                                Ok(()) => {
+                                    this.notice = None;
+                                    this.confirm.update(cx, |f, _| {
+                                        if f.text != dev_c.path {
+                                            f.text.clear();
+                                        }
+                                    });
+                                }
+                                Err(e) => this.notice = Some(e),
+                            }
+                            cx.notify();
+                        })));
                 }
                 if let Some(sel) = &self.form.selected_device {
                     output_section = output_section
@@ -448,14 +506,16 @@ impl Render for JanusApp {
         let persistence = model::PERSISTENCE.map(|p| {
             let allowed = self.form.persistence_allowed(p);
             let sel = self.form.persistence == p;
-            chip_style(sel, allowed && !running)(div().id(SharedString::from(format!("pers-{p:?}"))))
-                .child(model::persistence_label(p))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if !this.running() && this.form.persistence_allowed(p) {
-                        this.form.persistence = p;
-                        cx.notify();
-                    }
-                }))
+            chip_style(sel, allowed && !running)(
+                div().id(SharedString::from(format!("pers-{p:?}"))),
+            )
+            .child(model::persistence_label(p))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if !this.running() && this.form.persistence_allowed(p) {
+                    this.form.persistence = p;
+                    cx.notify();
+                }
+            }))
         });
 
         let form_col = div()
@@ -479,12 +539,9 @@ impl Render for JanusApp {
             .child(
                 section("Extra packages")
                     .child(self.packages.clone())
-                    .child(
-                        div()
-                            .text_sm()
-                            .text_color(rgb(MUTED))
-                            .child("Installed on every architecture; ones that do not exist for one are skipped."),
-                    ),
+                    .child(div().text_sm().text_color(rgb(MUTED)).child(
+                    "Installed on every architecture; ones that do not exist for one are skipped.",
+                )),
             )
             .child(section("Work directory").child(self.workdir.clone()));
 
@@ -501,7 +558,12 @@ impl Render for JanusApp {
         }
         if !can_start && !running {
             for p in &problems {
-                action = action.child(div().text_sm().text_color(rgb(MUTED)).child(format!("• {p}")));
+                action = action.child(
+                    div()
+                        .text_sm()
+                        .text_color(rgb(MUTED))
+                        .child(format!("• {p}")),
+                );
             }
         }
         if let Some(n) = &self.notice {
@@ -513,10 +575,15 @@ impl Render for JanusApp {
             .py_2()
             .rounded_md()
             .text_color(rgb(ON_ACCENT))
-            .bg(rgb(if self.form.output == OutputKind::Drive { DANGER } else { ACCENT }))
+            .bg(rgb(if self.form.output == OutputKind::Drive {
+                DANGER
+            } else {
+                ACCENT
+            }))
             .child(button_label);
         let go = if can_start {
-            go.cursor_pointer().on_click(cx.listener(|this, _, _, cx| this.start(cx)))
+            go.cursor_pointer()
+                .on_click(cx.listener(|this, _, _, cx| this.start(cx)))
         } else {
             go.opacity(0.4)
         };
@@ -540,7 +607,11 @@ impl Render for JanusApp {
 
         let mut status = div().flex().flex_col().gap_2().flex_1().min_w(px(0.));
         if let Some(p) = &self.progress {
-            let frac = if p.total > 0 { p.index as f32 / p.total as f32 } else { 0.0 };
+            let frac = if p.total > 0 {
+                p.index as f32 / p.total as f32
+            } else {
+                0.0
+            };
             status = status
                 .child(div().text_color(rgb(FG)).child(if p.total > 0 {
                     format!("{} ({}/{})", p.stage, p.index, p.total)
@@ -548,23 +619,42 @@ impl Render for JanusApp {
                     p.stage.clone()
                 }))
                 .child(
-                    div().h(px(8.)).w_full().rounded_md().bg(rgb(SURFACE)).child(
-                        div().h_full().rounded_md().bg(rgb(ACCENT)).w(gpui::relative(frac.clamp(0.0, 1.0))),
-                    ),
+                    div()
+                        .h(px(8.))
+                        .w_full()
+                        .rounded_md()
+                        .bg(rgb(SURFACE))
+                        .child(
+                            div()
+                                .h_full()
+                                .rounded_md()
+                                .bg(rgb(ACCENT))
+                                .w(gpui::relative(frac.clamp(0.0, 1.0))),
+                        ),
                 );
             for w in &p.warnings {
-                status = status.child(div().text_sm().text_color(rgb(0xf2c46d)).child(format!("warning: {w}")));
+                status = status.child(
+                    div()
+                        .text_sm()
+                        .text_color(rgb(0xf2c46d))
+                        .child(format!("warning: {w}")),
+                );
             }
             match &p.result {
                 Some(Ok(out)) => {
                     status = status.child(div().text_color(rgb(OK)).child(format!("Done: {out}")))
                 }
                 Some(Err(e)) => {
-                    status = status.child(div().text_color(rgb(DANGER)).child(format!("Failed: {e}")))
+                    status =
+                        status.child(div().text_color(rgb(DANGER)).child(format!("Failed: {e}")))
                 }
                 None => {}
             }
-            let lines: Vec<SharedString> = p.log.iter().map(|l| SharedString::from(l.clone())).collect();
+            let lines: Vec<SharedString> = p
+                .log
+                .iter()
+                .map(|l| SharedString::from(l.clone()))
+                .collect();
             status = status.child(
                 div()
                     .id("log")
@@ -580,7 +670,9 @@ impl Render for JanusApp {
             );
         } else {
             status = status.child(
-                div().text_color(rgb(MUTED)).child("Choose what to build, then press Build. Progress appears here."),
+                div()
+                    .text_color(rgb(MUTED))
+                    .child("Choose what to build, then press Build. Progress appears here."),
             );
         }
 
@@ -598,7 +690,11 @@ impl Render for JanusApp {
                     .items_baseline()
                     .gap_3()
                     .child(div().text_xl().child("janus"))
-                    .child(div().text_color(rgb(MUTED)).child("bootable Linux for several CPU architectures")),
+                    .child(
+                        div()
+                            .text_color(rgb(MUTED))
+                            .child("bootable Linux for several CPU architectures"),
+                    ),
             )
             .child(
                 div()
@@ -607,7 +703,16 @@ impl Render for JanusApp {
                     .flex_1()
                     .min_h(px(0.))
                     .child(div().id("form").overflow_y_scroll().child(form_col))
-                    .child(div().flex().flex_col().gap_3().flex_1().min_w(px(0.)).child(action).child(status)),
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_3()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .child(action)
+                            .child(status),
+                    ),
             )
     }
 }
@@ -622,7 +727,8 @@ mod tests {
 
     /// A stand-in for janus-helper: reads the request, then plays back `body`.
     fn fake_helper(name: &str, body: &str) -> std::path::PathBuf {
-        let p = std::env::temp_dir().join(format!("janus-fake-helper-{name}-{}", std::process::id()));
+        let p =
+            std::env::temp_dir().join(format!("janus-fake-helper-{name}-{}", std::process::id()));
         std::fs::write(&p, format!("#!/bin/sh\nread request\n{body}\n")).unwrap();
         std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
         p
@@ -651,12 +757,20 @@ mod tests {
         cx.add_window(|_, cx| JanusApp::new(cx))
     }
 
-    fn use_helper(cx: &mut TestAppContext, w: gpui::WindowHandle<JanusApp>, path: &std::path::Path) {
+    fn use_helper(
+        cx: &mut TestAppContext,
+        w: gpui::WindowHandle<JanusApp>,
+        path: &std::path::Path,
+    ) {
         let cmd = vec![path.to_string_lossy().into_owned()];
-        w.update(cx, |app, _, _| app.helper_override = Some(cmd)).unwrap();
+        w.update(cx, |app, _, _| app.helper_override = Some(cmd))
+            .unwrap();
     }
 
-    fn wait_for_result(cx: &mut TestAppContext, w: gpui::WindowHandle<JanusApp>) -> Result<String, String> {
+    fn wait_for_result(
+        cx: &mut TestAppContext,
+        w: gpui::WindowHandle<JanusApp>,
+    ) -> Result<String, String> {
         let deadline = Instant::now() + Duration::from_secs(15);
         loop {
             let r = w
@@ -722,7 +836,8 @@ echo '{"msg":"finished","output":"/home/me/janus.iso","error":null}'"#,
         let w = open(cx);
         use_helper(cx, w, &helper);
         w.update(cx, |app, _, cx| {
-            app.output_path.update(cx, |f, _| f.text = "/home/me/janus.iso".into());
+            app.output_path
+                .update(cx, |f, _| f.text = "/home/me/janus.iso".into());
             app.start(cx);
             assert!(app.running());
         })
@@ -749,7 +864,8 @@ echo '{"msg":"finished","output":"/home/me/janus.iso","error":null}'"#,
         let w = open(cx);
         use_helper(cx, w, &helper);
         w.update(cx, |app, _, cx| {
-            app.output_path.update(cx, |f, _| f.text = "/home/me/janus.iso".into());
+            app.output_path
+                .update(cx, |f, _| f.text = "/home/me/janus.iso".into());
             app.start(cx);
         })
         .unwrap();
@@ -772,7 +888,9 @@ echo '{"msg":"finished","output":"/home/me/janus.iso","error":null}'"#,
     #[gpui::test]
     #[ignore = "runs a real Alpine build; set JANUS_REAL_HELPER and JANUS_REAL_WORKDIR"]
     fn real_helper_build_reports_live_progress(cx: &mut TestAppContext) {
-        let helper = std::path::PathBuf::from(std::env::var("JANUS_REAL_HELPER").expect("JANUS_REAL_HELPER"));
+        let helper = std::path::PathBuf::from(
+            std::env::var("JANUS_REAL_HELPER").expect("JANUS_REAL_HELPER"),
+        );
         let workdir = std::env::var("JANUS_REAL_WORKDIR").expect("JANUS_REAL_WORKDIR");
         let out = std::env::temp_dir().join(format!("janus-gui-real-{}", std::process::id()));
         std::fs::create_dir_all(&out).unwrap();
@@ -783,7 +901,8 @@ echo '{"msg":"finished","output":"/home/me/janus.iso","error":null}'"#,
         w.update(cx, |app, _, cx| {
             app.form.distro = "alpine".into();
             app.form.chosen = vec![Arch::Amd64];
-            app.output_path.update(cx, |f, _| f.text = iso.to_string_lossy().into_owned());
+            app.output_path
+                .update(cx, |f, _| f.text = iso.to_string_lossy().into_owned());
             app.workdir.update(cx, |f, _| f.text = workdir.clone());
             app.start(cx);
             assert!(app.job.is_some(), "did not start: {:?}", app.notice);
@@ -811,17 +930,32 @@ echo '{"msg":"finished","output":"/home/me/janus.iso","error":null}'"#,
             if let Some(r) = result {
                 break r;
             }
-            assert!(Instant::now() < deadline, "build never finished: {stages:?}");
+            assert!(
+                Instant::now() < deadline,
+                "build never finished: {stages:?}"
+            );
             std::thread::sleep(Duration::from_millis(100));
         };
         eprintln!("stages seen: {stages:?}");
         assert_eq!(result, Ok(iso.to_string_lossy().into_owned()));
         // A cached build can pass the first stage between two polls, so require
         // the stages that always take time rather than a fixed count.
-        assert!(stages.iter().any(|s| s.starts_with("Preparing amd64")), "saw {stages:?}");
-        assert!(stages.iter().any(|s| s == "Writing output"), "saw {stages:?}");
-        assert!(saw_log_before_finish, "no log lines arrived while the build was running");
-        assert!(std::fs::metadata(&iso).unwrap().len() > 1_000_000, "ISO missing or tiny");
+        assert!(
+            stages.iter().any(|s| s.starts_with("Preparing amd64")),
+            "saw {stages:?}"
+        );
+        assert!(
+            stages.iter().any(|s| s == "Writing output"),
+            "saw {stages:?}"
+        );
+        assert!(
+            saw_log_before_finish,
+            "no log lines arrived while the build was running"
+        );
+        assert!(
+            std::fs::metadata(&iso).unwrap().len() > 1_000_000,
+            "ISO missing or tiny"
+        );
         let _ = std::fs::remove_dir_all(out);
     }
 
@@ -859,7 +993,10 @@ echo '{"msg":"finished","output":"/home/me/janus.iso","error":null}'"#,
         assert_eq!(t, "/dev");
         assert!(TextField::apply_key(&mut t, "backspace", None, None));
         assert_eq!(t, "/de");
-        assert!(!TextField::apply_key(&mut t, "enter", Some("\n"), None), "newline must not be inserted");
+        assert!(
+            !TextField::apply_key(&mut t, "enter", Some("\n"), None),
+            "newline must not be inserted"
+        );
         assert!(!TextField::apply_key(&mut t, "escape", None, None));
         assert!(TextField::apply_key(&mut t, "v", None, Some("v/sdb\n")));
         assert_eq!(t, "/dev/sdb", "pasted control characters are dropped");

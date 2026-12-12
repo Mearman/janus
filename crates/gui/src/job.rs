@@ -101,7 +101,9 @@ mod tests {
     fn spec() -> BuildSpec {
         BuildSpec::new(
             "ubuntu",
-            Output::Iso { path: "/home/me/x.iso".into() },
+            Output::Iso {
+                path: "/home/me/x.iso".into(),
+            },
             "/home/me/w".into(),
         )
     }
@@ -126,8 +128,17 @@ echo '{"msg":"event","event":{"kind":"warning","message":"package x is not avail
 echo '{"msg":"finished","output":"/home/me/x.iso","error":null}'"#;
         let job = start(vec!["sh".into(), "-c".into(), script.into()], spec());
         let updates = drain(&job);
-        assert!(matches!(updates.first(), Some(Update::Event(Event::Stage { index: 1, total: 2, .. }))));
-        assert!(updates.iter().any(|u| matches!(u, Update::Event(Event::Warning { .. }))));
+        assert!(matches!(
+            updates.first(),
+            Some(Update::Event(Event::Stage {
+                index: 1,
+                total: 2,
+                ..
+            }))
+        ));
+        assert!(updates
+            .iter()
+            .any(|u| matches!(u, Update::Event(Event::Warning { .. }))));
         assert!(matches!(updates.last(), Some(Update::Finished(Ok(p))) if p == "/home/me/x.iso"));
     }
 
