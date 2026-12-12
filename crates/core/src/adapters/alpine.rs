@@ -456,6 +456,50 @@ sync
 } > /dev/console 2>&1
 "#;
 
+/// The host's CA bundle (named by `SSL_CERT_FILE`) copied into a root for the duration
+/// of a step, then removed, so no host CA ends up in the image. apk honours that
+/// variable but not a bundle dropped into /etc/ssl, hence it is passed by name.
+struct HostCa(Option<PathBuf>);
+
+impl HostCa {
+    const IN_ROOT: &'static str = "/tmp/janus-host-ca.crt";
+
+    fn lend(rootfs: &Path) -> Self {
+        let Some(src) = std::env::var_os("SSL_CERT_FILE")
+            .map(PathBuf::from)
+            .filter(|p| p.is_file())
+        else {
+            return HostCa(None);
+        };
+        let dest = rootfs.join(Self::IN_ROOT.trim_start_matches('/'));
+        let placed = dest
+            .parent()
+            .map(|d| fs::create_dir_all(d).is_ok())
+            .unwrap_or(false)
+            && fs::copy(&src, &dest).is_ok();
+        HostCa(placed.then_some(dest))
+    }
+
+    /// Run `apk` in the chroot, with the borrowed bundle when there is one.
+    fn apk(&self, ch: &Chroot, args: &[&str]) -> Result<()> {
+        if self.0.is_none() {
+            return ch.run("apk", args);
+        }
+        let var = format!("SSL_CERT_FILE={}", Self::IN_ROOT);
+        let mut all = vec![var.as_str(), "apk"];
+        all.extend_from_slice(args);
+        ch.run("env", &all)
+    }
+}
+
+impl Drop for HostCa {
+    fn drop(&mut self) {
+        if let Some(p) = &self.0 {
+            let _ = fs::remove_file(p);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -561,49 +605,5 @@ mod tests {
             .unwrap()
             .cache_key()
             .is_empty());
-    }
-}
-
-/// The host's CA bundle (named by `SSL_CERT_FILE`) copied into a root for the duration
-/// of a step, then removed, so no host CA ends up in the image. apk honours that
-/// variable but not a bundle dropped into /etc/ssl, hence it is passed by name.
-struct HostCa(Option<PathBuf>);
-
-impl HostCa {
-    const IN_ROOT: &'static str = "/tmp/janus-host-ca.crt";
-
-    fn lend(rootfs: &Path) -> Self {
-        let Some(src) = std::env::var_os("SSL_CERT_FILE")
-            .map(PathBuf::from)
-            .filter(|p| p.is_file())
-        else {
-            return HostCa(None);
-        };
-        let dest = rootfs.join(Self::IN_ROOT.trim_start_matches('/'));
-        let placed = dest
-            .parent()
-            .map(|d| fs::create_dir_all(d).is_ok())
-            .unwrap_or(false)
-            && fs::copy(&src, &dest).is_ok();
-        HostCa(placed.then_some(dest))
-    }
-
-    /// Run `apk` in the chroot, with the borrowed bundle when there is one.
-    fn apk(&self, ch: &Chroot, args: &[&str]) -> Result<()> {
-        if self.0.is_none() {
-            return ch.run("apk", args);
-        }
-        let var = format!("SSL_CERT_FILE={}", Self::IN_ROOT);
-        let mut all = vec![var.as_str(), "apk"];
-        all.extend_from_slice(args);
-        ch.run("env", &all)
-    }
-}
-
-impl Drop for HostCa {
-    fn drop(&mut self) {
-        if let Some(p) = &self.0 {
-            let _ = fs::remove_file(p);
-        }
     }
 }
