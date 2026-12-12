@@ -327,7 +327,13 @@ jobs:
       - name: Homebrew
         if: matrix.name == 'homebrew'
         run: |
+          # Linux runners have no Homebrew; macOS runners have it and require a third-party tap to be trusted.
+          if ! command -v brew >/dev/null; then
+            NONINTERACTIVE=1 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+            eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
+          fi
           brew tap Mearman/janus https://github.com/Mearman/janus
+          brew trust Mearman/janus
           brew install janus
           janus --version | tee version.txt
       - name: install.sh
