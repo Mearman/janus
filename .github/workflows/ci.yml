@@ -298,3 +298,60 @@ jobs:
             cargo publish -p "$crate"
             if [ "$crate" = janusboot-core ]; then sleep 30; fi
           done
+
+  # Installs the latest release the way a user would, through the Homebrew tap and the Scoop bucket, and the one-line installers.
+  # Runs after a release and on a manual run, and fails if the installed version is not the latest release.
+  install-check:
+    needs: [plan, release]
+    if: always() && (needs.release.result == 'success' || github.event_name == 'workflow_dispatch')
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: homebrew, os: macos-latest }
+          - { name: homebrew, os: ubuntu-latest }
+          - { name: install-sh, os: ubuntu-latest }
+          - { name: install-sh, os: macos-latest }
+          - { name: scoop, os: windows-latest }
+          - { name: install-ps1, os: windows-latest }
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Latest release
+        id: latest
+        shell: bash
+        run: echo "tag=$(gh release view --repo ${{ github.repository }} --json tagName -q .tagName)" >> "$GITHUB_OUTPUT"
+      - name: Homebrew
+        if: matrix.name == 'homebrew'
+        run: |
+          brew tap Mearman/janus https://github.com/Mearman/janus
+          brew install janus
+          janus --version | tee version.txt
+      - name: install.sh
+        if: matrix.name == 'install-sh'
+        run: |
+          curl -fsSL "https://github.com/${{ github.repository }}/releases/latest/download/install.sh" | JANUS_INSTALL_DIR="$RUNNER_TEMP/bin" sh
+          "$RUNNER_TEMP/bin/janus" --version | tee version.txt
+      - name: Scoop
+        if: matrix.name == 'scoop'
+        shell: pwsh
+        run: |
+          Invoke-RestMethod get.scoop.sh | Invoke-Expression
+          scoop bucket add janus https://github.com/Mearman/janus
+          scoop install janus
+          janus --version | Tee-Object version.txt
+      - name: install.ps1
+        if: matrix.name == 'install-ps1'
+        shell: pwsh
+        run: |
+          $env:JANUS_INSTALL_DIR = Join-Path $env:RUNNER_TEMP "bin"
+          Invoke-RestMethod "https://github.com/${{ github.repository }}/releases/latest/download/install.ps1" | Invoke-Expression
+          & (Join-Path $env:JANUS_INSTALL_DIR "janus.exe") --version | Tee-Object version.txt
+      - name: The installed version is the release
+        shell: bash
+        run: |
+          want="${{ steps.latest.outputs.tag }}"; want="${want#v}"
+          grep -q "$want" version.txt || { echo "installed: $(cat version.txt); latest release: $want"; exit 1; }
