@@ -137,8 +137,9 @@ jobs:
           curl -fsSL "$base/checksums.txt" | grep " $file\$" | sha256sum -c -
           tar -xzf "$file" nfpm
           export NFPM_ARCH=${{ matrix.nfpm_arch }} STAGE="$PWD/stage/janus-$TARGET"
-          ./nfpm package --config packaging/nfpm.yaml --packager deb --target "dist/janus_${VERSION}_${NFPM_ARCH}.deb"
-          ./nfpm package --config packaging/nfpm.yaml --packager rpm --target "dist/janus-${VERSION}.$(uname -m).rpm"
+          envsubst < packaging/nfpm.yaml > nfpm.rendered.yaml
+          ./nfpm package --config nfpm.rendered.yaml --packager deb --target "dist/janus_${VERSION}_${NFPM_ARCH}.deb"
+          ./nfpm package --config nfpm.rendered.yaml --packager rpm --target "dist/janus-${VERSION}.$(uname -m).rpm"
       - name: macOS installer package
         if: matrix.kind == 'macos'
         run: |
@@ -171,7 +172,7 @@ jobs:
       - name: Host tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends xorriso mtools dosfstools squashfs-tools e2fsprogs grub-pc-bin grub-efi-amd64-bin grub-common qemu-user-static binfmt-support
+          sudo apt-get install -y --no-install-recommends xorriso mtools dosfstools squashfs-tools e2fsprogs grub-pc-bin grub-efi-amd64-bin grub-common qemu-user
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.13'
