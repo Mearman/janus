@@ -25,7 +25,7 @@ for pair in amd64:x86_64 arm64:aarch64 armhf:armv7l i386:i686 riscv64:riscv64 lo
     continue
   fi
   echo "== $arch boots from the same ISO with its own firmware"
-  "$JANUS" test-boot --iso "$ISO" --arch "$arch" --timeout "$TIMEOUT" --log "$log" >/dev/null 2>&1 || true
+  "$JANUS" test-boot --distro "$DISTRO" --iso "$ISO" --arch "$arch" --timeout "$TIMEOUT" --log "$log" >/dev/null 2>&1 || true
   for pat in "JANUS-DONE" "JANUS-BOOT-OK arch=$m"; do
     if grep -aq -- "$pat" "$log"; then echo "  ok    $pat"; else echo "  FAIL  $pat"; fail=1; fi
   done
