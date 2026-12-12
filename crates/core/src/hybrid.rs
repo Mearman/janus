@@ -25,7 +25,7 @@ pub fn sector_size(sfdisk_dump: &str) -> Result<u64> {
         return Ok(DEFAULT_SECTOR);
     };
     match line.trim().parse::<u64>() {
-        Ok(n) if n > 0 && MIB % n == 0 => Ok(n),
+        Ok(n) if n > 0 && MIB.is_multiple_of(n) => Ok(n),
         _ => bail!("unsupported sector size line in sfdisk dump: {line:?}"),
     }
 }
