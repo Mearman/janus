@@ -1,0 +1,24 @@
+# Builds the .deb and .rpm (nfpm package --packager deb|rpm). The release job sets
+# VERSION, NFPM_ARCH (amd64 or arm64) and STAGE (a directory holding the built binaries).
+name: janus
+arch: ${NFPM_ARCH}
+platform: linux
+version: ${VERSION}
+section: utils
+maintainer: Joseph Mearman <joseph@mearman.co.uk>
+description: Build one bootable medium that boots machines of several CPU architectures.
+homepage: https://github.com/Mearman/janus
+license: MIT OR Apache-2.0
+contents:
+  - src: ${STAGE}/janus
+    dst: /usr/bin/janus
+  - src: ${STAGE}/janus-helper
+    dst: /usr/libexec/janus-helper
+  - src: ${STAGE}/janus-gui
+    dst: /usr/bin/janus-gui
+  - src: packaging/org.janus.helper.policy
+    dst: /usr/share/polkit-1/actions/org.janus.helper.policy
+  - src: LICENSE-MIT
+    dst: /usr/share/doc/janus/LICENSE-MIT
+  - src: LICENSE-APACHE
+    dst: /usr/share/doc/janus/LICENSE-APACHE

@@ -2,3 +2,4 @@
 janus-work*/
 *.iso
 *.img
+__pycache__/
