@@ -45,6 +45,30 @@ jobs:
       - name: Release scripts
         run: python3 -m unittest discover -s scripts/release -q
 
+  # Boots real media under QEMU. Slow, so it runs on pull requests labelled `e2e-bios` and not on every push.
+  e2e-bios:
+    needs: check
+    if: contains(github.event.pull_request.labels.*.name, 'e2e-bios')
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: e2e-bios
+      - name: Host tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwayland-dev libfontconfig-dev xorriso mtools dosfstools squashfs-tools e2fsprogs grub-pc-bin grub-efi-amd64-bin grub-common qemu-system-x86 ovmf qemu-utils qemu-user
+      - run: cargo build --release -p janusboot
+      - name: Boot x86 media under BIOS and UEFI
+        run: sudo env PATH="$PATH" JANUS="$PWD/target/release/janus" scripts/e2e-bios.sh
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-bios-logs
+          path: janus-work-bios/*.log
+
   # Decide whether the commits on main since the last tag call for a release, and which version.
   plan:
     needs: check
