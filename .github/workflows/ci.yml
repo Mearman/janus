@@ -200,6 +200,8 @@ jobs:
     concurrency:
       group: release
       cancel-in-progress: false
+    outputs:
+      released: ${{ steps.guard.outputs.ok }}
     env:
       VERSION: ${{ needs.plan.outputs.version }}
       TAG: ${{ needs.plan.outputs.tag }}
@@ -241,12 +243,48 @@ jobs:
       - if: steps.guard.outputs.ok == 'true'
         name: GitHub release
         run: gh release create "$TAG" dist/* --title "$TAG" --notes-file artefacts/notes/notes.md --verify-tag
-      - if: steps.guard.outputs.ok == 'true'
-        name: Publish the crates
-        env:
-          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+
+  # Publish the crates with crates.io trusted publishing: a short-lived token minted from this run's OIDC identity,
+  # so no registry secret is stored. crates.io only accepts a trusted publisher for a crate that already exists,
+  # so a crate not yet on the index is skipped here (its first publish is manual) rather than failing the release.
+  publish:
+    needs: [plan, release]
+    if: needs.release.outputs.released == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      TAG: ${{ needs.plan.outputs.tag }}
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.tag }}
+      - name: Libraries for packaging the crates
         run: |
-          if [ -z "$CARGO_REGISTRY_TOKEN" ]; then echo "::warning::CARGO_REGISTRY_TOKEN is not set, so the crates were not published"; exit 0; fi
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwayland-dev libfontconfig-dev
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: publish
+      - id: auth
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+      - name: Publish
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+        run: |
+          # janusboot-core first: the others depend on it, and the index needs a moment to list it.
           for crate in janusboot-core janusboot-helper janusboot janusboot-gui; do
+            code=$(curl -s -o /dev/null -w '%{http_code}' -A "janus-release-ci" "https://crates.io/api/v1/crates/$crate")
+            if [ "$code" = 404 ]; then
+              echo "::notice::$crate is not on crates.io yet; its first publish and trusted publisher are set up by hand"
+              continue
+            fi
+            if curl -fsS -A "janus-release-ci" "https://crates.io/api/v1/crates/$crate/versions" | grep -q "\"num\":\"$VERSION\""; then
+              echo "$crate $VERSION is already published"
+              continue
+            fi
             cargo publish -p "$crate"
+            if [ "$crate" = janusboot-core ]; then sleep 30; fi
           done
