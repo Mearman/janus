@@ -217,7 +217,12 @@ impl OsAdapter for Alpine {
                     "squashfs-tools",
                 ])
                 .arg(&kernel)
-                .arg(&grub),
+                .arg(&grub)
+                .args(if arch.info().bios {
+                    vec!["grub-bios"]
+                } else {
+                    vec![]
+                }),
         )?;
         Ok(())
     }
@@ -355,19 +360,7 @@ impl OsAdapter for Alpine {
         let initrd = out.join("initrd.img");
         fs::copy(&kernel_src, &kernel)?;
         fs::copy(&initrd_src, &initrd)?;
-        let modules = rootfs.join("usr/lib/grub").join(arch.grub_platform());
-        if !modules.is_dir() {
-            bail!(
-                "GRUB modules for {} missing at {}",
-                arch.grub_platform(),
-                modules.display()
-            );
-        }
-        Ok(BootArtifacts {
-            kernel,
-            initrd,
-            grub_modules: modules,
-        })
+        BootArtifacts::from_rootfs(rootfs, arch, kernel, initrd)
     }
 
     fn live_cmdline(&self, arch: Arch, media_dir: &str, persistence: Persistence) -> String {

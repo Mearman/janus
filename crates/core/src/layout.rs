@@ -55,20 +55,34 @@ pub fn grub_cfg(
             x86.join(" -o ")
         ));
     }
-    let mut first = true;
-    for (arch, _) in archs {
+    let entry = |arch: Arch| {
         let dir = arch.live_dir();
         let cmd = if spec.persistence == crate::spec::Persistence::Installed {
-            adapter.installed_cmdline(*arch, &crate::adapter::root_label(*arch))
+            adapter.installed_cmdline(arch, &crate::adapter::root_label(arch))
         } else {
-            adapter.live_cmdline(*arch, &dir, spec.persistence)
+            adapter.live_cmdline(arch, &dir, spec.persistence)
         };
-        s.push_str(&format!(
-            "{}if [ \"$grub_cpu\" = \"{}\" ]; then\n  menuentry \"{} system ({})\" {{\n    linux /{dir}/vmlinuz {cmd}\n    initrd /{dir}/initrd.img\n  }}\n",
-            if first { "" } else { "el" },
-            arch.grub_cpu(),
+        format!(
+            "  menuentry \"{} system ({})\" {{\n    linux /{dir}/vmlinuz {cmd}\n    initrd /{dir}/initrd.img\n  }}\n",
             if spec.persistence == crate::spec::Persistence::Installed { "Installed" } else { "Live" },
             arch.deb(),
+        )
+    };
+    // Legacy BIOS reports `$grub_cpu` as i386 whatever the processor, so a 64-bit system is chosen by asking the CPU for long mode.
+    // GRUB's script language has no `&&`, so the answer is kept in a variable and tested on its own.
+    let bios_amd64 = archs.iter().any(|(a, _)| *a == Arch::Amd64);
+    if bios_amd64 {
+        s.push_str("set janus_long=\nif [ \"$grub_platform\" = \"pc\" ]; then\n  insmod cpuid\n  if cpuid -l; then\n    set janus_long=1\n  fi\nfi\n");
+        s.push_str("if [ \"$janus_long\" = \"1\" ]; then\n");
+        s.push_str(&entry(Arch::Amd64));
+    }
+    let mut first = !bios_amd64;
+    for (arch, _) in archs {
+        s.push_str(&format!(
+            "{}if [ \"$grub_cpu\" = \"{}\" ]; then\n{}",
+            if first { "" } else { "el" },
+            arch.grub_cpu(),
+            entry(*arch),
         ));
         first = false;
     }
@@ -88,6 +102,7 @@ mod tests {
             kernel: PathBuf::new(),
             initrd: PathBuf::new(),
             grub_modules: PathBuf::new(),
+            bios_modules: None,
         }
     }
 
@@ -112,6 +127,42 @@ mod tests {
         assert!(cfg.contains("/live-amd64/vmlinuz"));
         assert!(cfg.contains("/live-arm64/vmlinuz"));
         assert!(cfg.contains("persistence-label=persistence"));
+    }
+
+    #[test]
+    fn bios_long_mode_check_uses_only_syntax_grub_has() {
+        let ad = adapters::get("ubuntu").unwrap();
+        let mut spec = BuildSpec::new(
+            "ubuntu",
+            Output::Iso {
+                path: "x.iso".into(),
+            },
+            "w".into(),
+        );
+        spec.persistence = Persistence::DataOnly;
+        let both = grub_cfg(
+            &spec,
+            ad.as_ref(),
+            &[(Arch::Amd64, arts()), (Arch::I386, arts())],
+        );
+        assert!(!both.contains("&&"), "GRUB scripts have no &&: {both}");
+        assert!(!both.contains("elel"), "doubled else: {both}");
+        // Every branch after the first is an `elif`, and the last is the `else`.
+        assert!(
+            both.lines()
+                .filter(|l| l.starts_with("el"))
+                .all(|l| l.starts_with("elif [") || l == "else"),
+            "{both}"
+        );
+        assert!(both.contains("cpuid -l"));
+        assert!(both.contains("$janus_long\" = \"1\""));
+        // Every `if` is closed and the amd64 entry comes before the i386 one, so long mode wins.
+        assert!(both.find("/live-amd64/").unwrap() < both.find("/live-i386/").unwrap());
+        let arm = grub_cfg(&spec, ad.as_ref(), &[(Arch::Arm64, arts())]);
+        assert!(
+            !arm.contains("cpuid"),
+            "non-x86 media carry no x86-only commands"
+        );
     }
 
     #[test]

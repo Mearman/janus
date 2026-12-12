@@ -108,6 +108,43 @@ pub fn build_loaders(ctx: &Ctx, inputs: &[ArchInput], efi_dir: &Path) -> Result<
     Ok(loaders)
 }
 
+/// GRUB's legacy-BIOS core image together with the stock images that go with it.
+pub struct BiosBoot {
+    /// Standalone `core.img` holding the modules and the embedded config.
+    pub core: PathBuf,
+    /// Directory holding `boot.img`, `cdboot.img` and `boot_hybrid.img`.
+    pub modules: PathBuf,
+}
+
+/// Build one self-contained GRUB core image for legacy BIOS in `dir`.
+///
+/// Returns `None` when no input is an architecture that can boot through BIOS. The `i386-pc`
+/// modules are the same whichever x86 system supplied them, so the first one is used.
+pub fn build_bios_core(ctx: &Ctx, inputs: &[ArchInput], dir: &Path) -> Result<Option<BiosBoot>> {
+    let Some(modules) = inputs.iter().find_map(|i| i.boot.bios_modules.clone()) else {
+        return Ok(None);
+    };
+    fs::create_dir_all(dir)?;
+    let embedded = dir.join("embedded.cfg");
+    fs::write(&embedded, layout::embedded_cfg(&ctx.spec.volume_label))?;
+    let core = dir.join("core.img");
+    // Only what the config needs is carried: the image must fit the BIOS boot partition on a disk.
+    let needed = "linux normal configfile search search_label echo sleep test cpuid part_gpt part_msdos fat ext2 iso9660 biosdisk memdisk tar";
+    ctx.runner.run(
+        ctx.rep,
+        &Cmd::new("grub-mkstandalone")
+            .args(["-O", crate::arch::BIOS_GRUB_PLATFORM, "-d"])
+            .path(&modules)
+            .arg("-o")
+            .path(&core)
+            .arg(format!("--modules={needed}"))
+            .arg(format!("--install-modules={needed}"))
+            .args(["--locales=", "--fonts="])
+            .arg(format!("boot/grub/grub.cfg={}", embedded.display())),
+    )?;
+    Ok(Some(BiosBoot { core, modules }))
+}
+
 /// Create a FAT32 image at `path` of `size_mib` holding `/EFI/BOOT/<loaders>`.
 pub fn make_esp_image(ctx: &Ctx, path: &Path, size_mib: u64, loaders: &[PathBuf]) -> Result<()> {
     let f = fs::File::create(path)?;
