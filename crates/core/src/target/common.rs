@@ -85,24 +85,16 @@ pub const SHARED_SQUASHFS: &str = "common.squashfs";
 /// hold identically into one [`SHARED_SQUASHFS`] that is stored once.
 ///
 /// The shared image is hard-linked into every live directory, which ISO 9660 records as a single
-/// extent, so the medium holds one copy. It is only built when more than one architecture is
-/// present and they all use the same squashfs compression, because every kernel must be able to
-/// read it.
+/// extent and an ext4 image as a single inode, so the medium holds one copy. It is only built when
+/// more than one architecture is present and they have files in common.
 fn stage_squashfs(
     ctx: &Ctx,
     adapter: &dyn OsAdapter,
     inputs: &[ArchInput],
     root: &Path,
 ) -> Result<()> {
-    let compression = inputs.first().map(|i| adapter.squashfs_compression(i.arch));
-    let one_compression = inputs
-        .iter()
-        .all(|i| Some(adapter.squashfs_compression(i.arch)) == compression);
     let roots: Vec<&Path> = inputs.iter().map(|i| i.rootfs.as_path()).collect();
-    let shared = match compression {
-        Some(_) if one_compression => crate::shared::shared_files(&roots, &["boot"])?,
-        _ => Vec::new(),
-    };
+    let shared = crate::shared::shared_files(&roots, &["boot"])?;
     if let (Some(first), false) = (inputs.first(), shared.is_empty()) {
         let staging = ctx.spec.workdir.join("shared-root");
         let _ = fs::remove_dir_all(&staging);
@@ -118,7 +110,7 @@ fn stage_squashfs(
             &Cmd::new("mksquashfs")
                 .path(&staging)
                 .path(&image)
-                .args(adapter.squashfs_compression(first.arch))
+                .args(adapter.shared_squashfs_compression())
                 .args(["-noappend", "-quiet"]),
         )?;
         fs::remove_dir_all(&staging)?;
@@ -322,12 +314,16 @@ mod tests {
     }
 
     fn stage(name: &str, firmware: &[u8]) -> (PathBuf, PathBuf, Vec<Cmd>) {
+        stage_archs(name, &[Arch::Amd64, Arch::Arm64], firmware)
+    }
+
+    fn stage_archs(name: &str, archs: &[Arch], firmware: &[u8]) -> (PathBuf, PathBuf, Vec<Cmd>) {
         let base = work(name);
         let out = base.join("iso-root");
-        let inputs: Vec<ArchInput> = [Arch::Amd64, Arch::Arm64]
-            .into_iter()
+        let inputs: Vec<ArchInput> = archs
+            .iter()
             .zip(firmware)
-            .map(|(a, f)| input(&base, a, *f))
+            .map(|(a, f)| input(&base, *a, *f))
             .collect();
         for i in &inputs {
             fs::create_dir_all(out.join(i.arch.live_dir())).unwrap();
@@ -389,5 +385,18 @@ mod tests {
         let list =
             fs::read_to_string(base.join(format!("{}.exclude", Arch::Amd64.live_dir()))).unwrap();
         assert!(!list.contains("lib/firmware/blob.bin"));
+    }
+
+    #[test]
+    fn the_shared_image_uses_a_compressor_every_kernel_reads() {
+        // Alpine's loongarch64 kernel cannot read zstd, so its own system is gzip while amd64's is
+        // zstd; a shared image in either of their own compressors would not mount on the other.
+        let (_base, _out, cmds) = stage_archs("compress", &[Arch::Amd64, Arch::Loongarch64], &[5, 5]);
+        let squash: Vec<&Cmd> = cmds.iter().filter(|c| c.program == "mksquashfs").collect();
+        assert_eq!(squash.len(), 3);
+        let comp = |c: &Cmd| c.args.windows(2).find(|w| w[0] == "-comp").map(|w| w[1].clone());
+        assert_eq!(comp(squash[0]).as_deref(), Some("gzip"), "the shared image");
+        assert_eq!(comp(squash[1]).as_deref(), Some("zstd"), "amd64");
+        assert_eq!(comp(squash[2]).as_deref(), Some("gzip"), "loongarch64");
     }
 }

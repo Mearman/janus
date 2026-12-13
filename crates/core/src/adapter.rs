@@ -100,6 +100,14 @@ pub trait OsAdapter: Send + Sync {
         &["-comp", "zstd", "-Xcompression-level", "6"]
     }
 
+    /// `mksquashfs` compression options for the image of files every architecture holds
+    /// identically. Every architecture's kernel mounts that one image, so it uses the compressor
+    /// all of them read: zlib, which a squashfs-capable kernel always has, where the per-system
+    /// default can be one a kernel lacks.
+    fn shared_squashfs_compression(&self) -> &'static [&'static str] {
+        &["-comp", "gzip"]
+    }
+
     /// Changes whenever the adapter's own build inputs change (for example an
     /// embedded script), so cached systems prepared by older code are rebuilt.
     fn cache_key(&self) -> String {
