@@ -130,6 +130,8 @@ without `--yes-erase`) and an installed image with a root per architecture.
 All four have passed for riscv64 and armhf on Ubuntu (armhf also after the virtio-mmio change, on an Ubuntu 26.04 host building the noble suite) and for i386 and loongarch64 on Alpine
 (`DISTRO=alpine KERNEL=linux-lts`); the other distro and architecture pairings have not been run.
 `scripts/e2e-bios.sh` boots an amd64 ISO and raw image and an i386 ISO under SeaBIOS and under UEFI, and boots the ISO written to a drive through its hybrid MBR (`janus test-boot --bios`).
+
+`scripts/e2e-shared.sh` builds a multi-architecture ISO, raw image and block device (a loop device), checks each is smaller than the single-architecture media together, and boots every architecture from them under UEFI, and under BIOS where the architecture has it (`ARCHS=a,b,c DISTRO=alpine|debian`). CI runs it for all six Alpine architectures and for Debian on pull requests labelled `e2e-bios`.
 `scripts/e2e-4kn.sh` writes amd64 media to a 4096-byte-sector loop device and boots it with 4096-byte guest blocks.
 `scripts/e2e-all-arch.sh` builds one ISO with all six architectures from a single command and boots
 each architecture from it with its own firmware (`DISTRO=alpine KERNEL=linux-lts`; Alpine publishes all six). All six boot from one ISO.
