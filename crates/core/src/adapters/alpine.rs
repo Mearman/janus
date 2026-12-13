@@ -521,6 +521,7 @@ sync
     echo "JANUS-SYS-FILE: $(cat "$g" 2>/dev/null)"
     echo "JANUS-ROOT-FS: $(mnt /usr)"
     echo "JANUS-ETC-FS: $(mnt /etc)"
+    if [ -e /.janus-shared ]; then echo "JANUS-SHARED-LAYER: yes"; else echo "JANUS-SHARED-LAYER: no"; fi
     echo "JANUS-DONE"
 } > /dev/console 2>&1
 "#;

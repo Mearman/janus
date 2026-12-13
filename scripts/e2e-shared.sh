@@ -28,7 +28,9 @@ boot() { # name arch firmware(bios|uefi) log boot-args...
   local flag=""; [ "$fw" = bios ] && flag=--bios
   local out
   if out=$("$JANUS" test-boot --arch "$arch" $flag --timeout "$TIMEOUT" --log "$log" "$@" 2>&1); then
-    echo "  ok    $name"
+    # Every medium booted here is the multi-architecture one, so the guest must hold the shared layer.
+    if grep -aq "JANUS-SHARED-LAYER: yes" "$log"; then echo "  ok    $name (shared layer mounted)"
+    else echo "  FAIL  $name (booted without the shared layer, see $log)"; fail=1; fi
   elif [ "$fw" = uefi ] && grep -q "UEFI firmware for .* not found" <<<"$out"; then
     echo "  skip  $name (no UEFI firmware on this host: $(grep -o 'install [^)]*' <<<"$out"))"
   else

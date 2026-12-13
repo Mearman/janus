@@ -81,6 +81,10 @@ fn stage_tree(
 /// each architecture's live directory, next to `filesystem.squashfs`, which is mounted above it.
 pub const SHARED_SQUASHFS: &str = "common.squashfs";
 
+/// Empty file at the root of [`SHARED_SQUASHFS`]. A running system holds it exactly when that
+/// image is mounted beneath its own, which the self-test reports.
+pub const SHARED_MARKER: &str = ".janus-shared";
+
 /// Write each architecture's `filesystem.squashfs` under `root`, moving the files all of them
 /// hold identically into one [`SHARED_SQUASHFS`] that is stored once.
 ///
@@ -104,6 +108,7 @@ fn stage_squashfs(
             fs::hard_link(first.rootfs.join(rel), &to)
                 .with_context(|| format!("linking {} into the shared tree", rel.display()))?;
         }
+        fs::write(staging.join(SHARED_MARKER), b"")?;
         let image = root.join(first.arch.live_dir()).join(SHARED_SQUASHFS);
         ctx.runner.run(
             ctx.rep,
@@ -261,15 +266,23 @@ mod tests {
     use crate::spec::{BuildSpec, Output};
     use std::sync::Mutex;
 
+    /// Env name the recorder adds to a `mksquashfs` whose source tree held [`SHARED_MARKER`].
+    const SEEN_MARKER: &str = "SEEN_SHARED_MARKER";
+
     /// Records each command and creates the file a `mksquashfs` would write (its second path).
     struct Recorder(Mutex<Vec<Cmd>>);
 
     impl Runner for Recorder {
         fn run(&self, _rep: &dyn crate::event::Reporter, cmd: &Cmd) -> Result<()> {
+            let mut seen = cmd.clone();
             if cmd.program == "mksquashfs" {
+                // The source tree is gone once staging ends, so note now whether it held the marker.
+                if Path::new(&cmd.args[0]).join(SHARED_MARKER).exists() {
+                    seen = seen.env(SEEN_MARKER, "1");
+                }
                 fs::write(&cmd.args[1], b"squashfs")?;
             }
-            self.0.lock().unwrap().push(cmd.clone());
+            self.0.lock().unwrap().push(seen);
             Ok(())
         }
 
@@ -372,6 +385,18 @@ mod tests {
             assert!(lines.contains(&"boot/vmlinuz-lts"), "{lines:?}");
             assert!(!lines.contains(&"usr/bin/tool"), "{lines:?}");
         }
+    }
+
+    #[test]
+    fn only_the_shared_image_carries_the_marker_the_self_test_looks_for() {
+        let (_base, _out, cmds) = stage("marker", &[5, 5]);
+        let sources: Vec<bool> = cmds
+            .iter()
+            .filter(|c| c.program == "mksquashfs")
+            .map(|c| c.env.iter().any(|(k, _)| k == SEEN_MARKER))
+            .collect();
+        // The shared image is built first, then each architecture's own.
+        assert_eq!(sources, vec![true, false, false]);
     }
 
     #[test]
