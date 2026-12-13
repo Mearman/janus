@@ -31,6 +31,7 @@ pub mod persist;
 pub mod protocol;
 pub mod qemu;
 pub mod runner;
+pub mod shared;
 pub mod spec;
 pub mod target;
 
