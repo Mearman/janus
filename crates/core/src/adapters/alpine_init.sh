@@ -2,7 +2,8 @@
 # janus-init: initramfs init for distributions without a live-boot equivalent.
 #
 # Kernel parameters:
-#   janus.media=/live-<arch>   directory on the medium holding filesystem.squashfs
+#   janus.media=/live-<arch>   directory on the medium holding filesystem.squashfs and, when the
+#                              architectures share files, common.squashfs (mounted below it)
 #   janus.persist=a,b          labels of persistence volumes (persistence.conf format)
 #   root=LABEL=x               installed mode: mount that filesystem as the root
 #
@@ -15,7 +16,7 @@ export PATH
 mount -t proc proc /proc
 mount -t sysfs sysfs /sys
 mount -t devtmpfs devtmpfs /dev
-mkdir -p /run /ro /rw /medium /pv /newroot
+mkdir -p /run /ro /ro-common /rw /medium /pv /newroot
 
 log() { echo "janus-init: $*" >/dev/console 2>&1; }
 die() { log "FATAL: $*"; log "dropping to a shell"; exec /bin/sh </dev/console >/dev/console 2>&1; }
@@ -76,9 +77,15 @@ else
     }
     retry 30 find_medium || die "no device holds $MEDIA/filesystem.squashfs"
     mount -t squashfs -o ro,loop "/medium$MEDIA/filesystem.squashfs" /ro || die "cannot mount squashfs"
+    # What every architecture holds identically is stored once, as a second, lower layer.
+    lower=/ro
+    if [ -f "/medium$MEDIA/common.squashfs" ]; then
+        mount -t squashfs -o ro,loop "/medium$MEDIA/common.squashfs" /ro-common || die "cannot mount the shared squashfs"
+        lower=/ro:/ro-common
+    fi
     mount -t tmpfs -o mode=0755 tmpfs /rw
     mkdir -p /rw/upper /rw/work
-    mount -t overlay overlay -o "lowerdir=/ro,upperdir=/rw/upper,workdir=/rw/work" /newroot \
+    mount -t overlay overlay -o "lowerdir=$lower,upperdir=/rw/upper,workdir=/rw/work" /newroot \
         || die "cannot mount the overlay root"
 
     # Persistence volumes: same persistence.conf format as Debian's live-boot.
