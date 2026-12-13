@@ -52,15 +52,16 @@ build --arch "$ARCHS" --iso "$WORK/all.iso"
 after=$(bytes "$WORK/all.iso"); echo "  $after bytes"
 if [ "$after" -lt "$before" ]; then echo "  ok    smaller than the single-architecture ISOs together"
 else echo "  FAIL  not smaller than the single-architecture ISOs together"; fail=1; fi
-for a in "${LIST[@]}"; do
-  # Read the whole listing first: `grep -q` closing the pipe early fails the pipeline under pipefail.
-  listing=$(xorriso -indev "$WORK/all.iso" -find "/live-$a" -name common.squashfs 2>/dev/null || true)
-  if grep -q common.squashfs <<<"$listing"; then
-    echo "  ok    $a live directory holds common.squashfs"
-  else
-    echo "  FAIL  $a live directory has no common.squashfs"; fail=1
-  fi
-done
+# One shared squashfs sits in each architecture's live directory, whatever that directory is called
+# (Debian's name for loongarch64 is loong64). Read the whole listing first: `grep -q` closing the
+# pipe early fails the pipeline under pipefail.
+listing=$(xorriso -indev "$WORK/all.iso" -find / -name common.squashfs 2>/dev/null || true)
+copies=$(grep -c common.squashfs <<<"$listing" || true)
+if [ "$copies" = "${#LIST[@]}" ]; then
+  echo "  ok    common.squashfs is in each of the ${#LIST[@]} live directories"
+else
+  echo "  FAIL  common.squashfs is in $copies live directories, expected ${#LIST[@]}"; fail=1
+fi
 
 echo "== multi-architecture ISO boots"
 for a in "${LIST[@]}"; do
