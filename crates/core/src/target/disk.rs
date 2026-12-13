@@ -39,15 +39,36 @@ pub struct Part {
     pub offset_mib: u64,
 }
 
-/// Total size of regular files under `dir` (symlinks are not followed).
+/// Total size of regular files under `dir` (symlinks are not followed). A file with several hard
+/// links is counted once, because the filesystem it is written to stores it once.
 pub fn dir_size(dir: &Path) -> u64 {
+    let mut seen = std::collections::HashSet::new();
+    dir_size_into(dir, &mut seen)
+}
+
+/// Identifies a file on the host: device and inode.
+type FileId = (u64, u64);
+
+#[cfg(unix)]
+fn linked_file_id(m: &fs::Metadata) -> Option<FileId> {
+    use std::os::unix::fs::MetadataExt;
+    (m.nlink() > 1).then(|| (m.dev(), m.ino()))
+}
+
+/// Hard links do not exist off Unix.
+#[cfg(not(unix))]
+fn linked_file_id(_m: &fs::Metadata) -> Option<FileId> {
+    None
+}
+
+fn dir_size_into(dir: &Path, seen: &mut std::collections::HashSet<FileId>) -> u64 {
     let mut total = 0;
     if let Ok(rd) = fs::read_dir(dir) {
         for e in rd.flatten() {
             if let Ok(m) = fs::symlink_metadata(e.path()) {
                 if m.is_dir() {
-                    total += dir_size(&e.path());
-                } else {
+                    total += dir_size_into(&e.path(), seen);
+                } else if linked_file_id(&m).is_none_or(|id| seen.insert(id)) {
                     total += m.len();
                 }
             }
@@ -424,5 +445,19 @@ mod tests {
     fn ext4_size_has_headroom() {
         assert!(ext4_size_mib(100 * MIB) > 115);
         assert!(ext4_size_mib(0) >= 48);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_hard_linked_file_is_counted_once() {
+        let dir = std::env::temp_dir().join(format!("janus-dirsize-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("a")).unwrap();
+        fs::create_dir_all(dir.join("b")).unwrap();
+        fs::write(dir.join("a/blob"), vec![1u8; 1000]).unwrap();
+        fs::hard_link(dir.join("a/blob"), dir.join("b/blob")).unwrap();
+        fs::write(dir.join("b/other"), vec![2u8; 500]).unwrap();
+        assert_eq!(dir_size(&dir), 1500);
+        fs::remove_dir_all(&dir).unwrap();
     }
 }
