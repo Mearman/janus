@@ -47,7 +47,7 @@ Each release on the [releases page](https://github.com/Mearman/janus/releases) c
 
 Building media needs a Linux host with root and the tools `janus doctor` lists. On macOS and Windows the tool installs and runs, but `janus build` stops at its first check and names the missing tools.
 
-The release page also lists a prebuilt Alpine ISO for each architecture (`janus-alpine-<arch>.iso`), with checksums in `SHA256SUMS`. GitHub caps a release asset at 2 GiB, so media holding several architectures are built with `janus build --arch a,b` instead.
+The release page also lists one prebuilt Alpine ISO, `janus-alpine.iso`, that boots all six architectures, with checksums in `SHA256SUMS`. Files every architecture holds identically (the firmware, most of the size) are stored once on a medium, which keeps the ISO under the 2 GiB GitHub allows a release asset.
 
 Releases are cut automatically from conventional commits on main (`feat` bumps the minor version, `fix` and `perf` the patch, `!` or a `BREAKING CHANGE:` footer a breaking change). The tap (`Formula/janus.rb`) and the bucket (`bucket/janus.json`) in this repository are rewritten by that release.
 
