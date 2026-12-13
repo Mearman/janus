@@ -18,3 +18,4 @@ name = "janus_core"
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2 = "0.11.3"
