@@ -391,10 +391,16 @@ mod tests {
     fn the_shared_image_uses_a_compressor_every_kernel_reads() {
         // Alpine's loongarch64 kernel cannot read zstd, so its own system is gzip while amd64's is
         // zstd; a shared image in either of their own compressors would not mount on the other.
-        let (_base, _out, cmds) = stage_archs("compress", &[Arch::Amd64, Arch::Loongarch64], &[5, 5]);
+        let (_base, _out, cmds) =
+            stage_archs("compress", &[Arch::Amd64, Arch::Loongarch64], &[5, 5]);
         let squash: Vec<&Cmd> = cmds.iter().filter(|c| c.program == "mksquashfs").collect();
         assert_eq!(squash.len(), 3);
-        let comp = |c: &Cmd| c.args.windows(2).find(|w| w[0] == "-comp").map(|w| w[1].clone());
+        let comp = |c: &Cmd| {
+            c.args
+                .windows(2)
+                .find(|w| w[0] == "-comp")
+                .map(|w| w[1].clone())
+        };
         assert_eq!(comp(squash[0]).as_deref(), Some("gzip"), "the shared image");
         assert_eq!(comp(squash[1]).as_deref(), Some("zstd"), "amd64");
         assert_eq!(comp(squash[2]).as_deref(), Some("gzip"), "loongarch64");
