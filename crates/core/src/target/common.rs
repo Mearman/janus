@@ -4,7 +4,7 @@ use crate::adapter::{BootArtifacts, Ctx, OsAdapter};
 use crate::arch::Arch;
 use crate::layout;
 use crate::runner::Cmd;
-use anyhow::Result;
+use anyhow::{Context, Result};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -50,18 +50,9 @@ fn stage_tree(
         fs::create_dir_all(&dir)?;
         fs::copy(&inp.boot.kernel, dir.join("vmlinuz"))?;
         fs::copy(&inp.boot.initrd, dir.join("initrd.img"))?;
-        if !with_squashfs {
-            continue;
-        }
-        ctx.runner.run(
-            ctx.rep,
-            &Cmd::new("mksquashfs")
-                .path(&inp.rootfs)
-                .path(&dir.join("filesystem.squashfs"))
-                .args(adapter.squashfs_compression(inp.arch))
-                .args(["-noappend", "-quiet"])
-                .args(["-wildcards", "-e", "boot/*"]),
-        )?;
+    }
+    if with_squashfs {
+        stage_squashfs(ctx, adapter, inputs, root)?;
     }
     let pairs: Vec<(Arch, BootArtifacts)> =
         inputs.iter().map(|i| (i.arch, i.boot.clone())).collect();
@@ -82,6 +73,89 @@ fn stage_tree(
             fs::create_dir_all(&d)?;
             fs::write(d.join(&v.conf_name), &v.conf)?;
         }
+    }
+    Ok(())
+}
+
+/// File name of the squashfs holding what every architecture's system has in common. It sits in
+/// each architecture's live directory, next to `filesystem.squashfs`, which is mounted above it.
+pub const SHARED_SQUASHFS: &str = "common.squashfs";
+
+/// Write each architecture's `filesystem.squashfs` under `root`, moving the files all of them
+/// hold identically into one [`SHARED_SQUASHFS`] that is stored once.
+///
+/// The shared image is hard-linked into every live directory, which ISO 9660 records as a single
+/// extent, so the medium holds one copy. It is only built when more than one architecture is
+/// present and they all use the same squashfs compression, because every kernel must be able to
+/// read it.
+fn stage_squashfs(
+    ctx: &Ctx,
+    adapter: &dyn OsAdapter,
+    inputs: &[ArchInput],
+    root: &Path,
+) -> Result<()> {
+    let compression = inputs.first().map(|i| adapter.squashfs_compression(i.arch));
+    let one_compression = inputs
+        .iter()
+        .all(|i| Some(adapter.squashfs_compression(i.arch)) == compression);
+    let roots: Vec<&Path> = inputs.iter().map(|i| i.rootfs.as_path()).collect();
+    let shared = match compression {
+        Some(_) if one_compression => crate::shared::shared_files(&roots, &["boot"])?,
+        _ => Vec::new(),
+    };
+    if let (Some(first), false) = (inputs.first(), shared.is_empty()) {
+        let staging = ctx.spec.workdir.join("shared-root");
+        let _ = fs::remove_dir_all(&staging);
+        for rel in &shared {
+            let to = staging.join(rel);
+            fs::create_dir_all(to.parent().expect("a shared file has a parent directory"))?;
+            fs::hard_link(first.rootfs.join(rel), &to)
+                .with_context(|| format!("linking {} into the shared tree", rel.display()))?;
+        }
+        let image = root.join(first.arch.live_dir()).join(SHARED_SQUASHFS);
+        ctx.runner.run(
+            ctx.rep,
+            &Cmd::new("mksquashfs")
+                .path(&staging)
+                .path(&image)
+                .args(adapter.squashfs_compression(first.arch))
+                .args(["-noappend", "-quiet"]),
+        )?;
+        fs::remove_dir_all(&staging)?;
+        for inp in &inputs[1..] {
+            fs::hard_link(&image, root.join(inp.arch.live_dir()).join(SHARED_SQUASHFS))
+                .context("linking the shared squashfs into a live directory")?;
+        }
+    }
+    for inp in inputs {
+        // Exact names, not patterns: a file name may hold glob characters. The kernel and
+        // initramfs are staged per architecture, so what is under boot/ stays out of the image.
+        let mut excluded: Vec<PathBuf> = shared.clone();
+        let boot = inp.rootfs.join("boot");
+        if boot.is_dir() {
+            for entry in fs::read_dir(&boot)? {
+                excluded.push(Path::new("boot").join(entry?.file_name()));
+            }
+        }
+        let list = ctx
+            .spec
+            .workdir
+            .join(format!("{}.exclude", inp.arch.live_dir()));
+        let mut text = String::new();
+        for p in &excluded {
+            text.push_str(&p.to_string_lossy());
+            text.push('\n');
+        }
+        fs::write(&list, text)?;
+        ctx.runner.run(
+            ctx.rep,
+            &Cmd::new("mksquashfs")
+                .path(&inp.rootfs)
+                .path(&root.join(inp.arch.live_dir()).join("filesystem.squashfs"))
+                .args(adapter.squashfs_compression(inp.arch))
+                .args(["-noappend", "-quiet", "-ef"])
+                .path(&list),
+        )?;
     }
     Ok(())
 }
@@ -183,4 +257,137 @@ pub fn esp_size_mib(loaders: &[PathBuf]) -> u64 {
         .map(|l| fs::metadata(l).map(|m| m.len()).unwrap_or(0))
         .sum();
     (need / (1024 * 1024) + 8).max(40)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::adapters::alpine::Alpine;
+    use crate::event::NullReporter;
+    use crate::runner::Runner;
+    use crate::shared::MIN_SHARED_BYTES;
+    use crate::spec::{BuildSpec, Output};
+    use std::sync::Mutex;
+
+    /// Records each command and creates the file a `mksquashfs` would write (its second path).
+    struct Recorder(Mutex<Vec<Cmd>>);
+
+    impl Runner for Recorder {
+        fn run(&self, _rep: &dyn crate::event::Reporter, cmd: &Cmd) -> Result<()> {
+            if cmd.program == "mksquashfs" {
+                fs::write(&cmd.args[1], b"squashfs")?;
+            }
+            self.0.lock().unwrap().push(cmd.clone());
+            Ok(())
+        }
+
+        fn capture(&self, _rep: &dyn crate::event::Reporter, _cmd: &Cmd) -> Result<String> {
+            unreachable!("staging captures nothing")
+        }
+    }
+
+    fn work(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("janus-stage-{}-{name}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn input(base: &Path, arch: Arch, firmware: u8) -> ArchInput {
+        let rootfs = base.join(arch.live_dir());
+        fs::create_dir_all(rootfs.join("lib/firmware")).unwrap();
+        fs::create_dir_all(rootfs.join("boot")).unwrap();
+        fs::create_dir_all(rootfs.join("usr/bin")).unwrap();
+        fs::write(
+            rootfs.join("lib/firmware/blob.bin"),
+            vec![firmware; MIN_SHARED_BYTES as usize],
+        )
+        .unwrap();
+        fs::write(
+            rootfs.join("usr/bin/tool"),
+            vec![arch as u8; MIN_SHARED_BYTES as usize],
+        )
+        .unwrap();
+        fs::write(rootfs.join("boot/vmlinuz-lts"), b"kernel").unwrap();
+        ArchInput {
+            arch,
+            rootfs,
+            boot: BootArtifacts {
+                kernel: PathBuf::new(),
+                initrd: PathBuf::new(),
+                grub_modules: PathBuf::new(),
+                bios_modules: None,
+            },
+        }
+    }
+
+    fn stage(name: &str, firmware: &[u8]) -> (PathBuf, PathBuf, Vec<Cmd>) {
+        let base = work(name);
+        let out = base.join("iso-root");
+        let inputs: Vec<ArchInput> = [Arch::Amd64, Arch::Arm64]
+            .into_iter()
+            .zip(firmware)
+            .map(|(a, f)| input(&base, a, *f))
+            .collect();
+        for i in &inputs {
+            fs::create_dir_all(out.join(i.arch.live_dir())).unwrap();
+        }
+        let spec = BuildSpec::new(
+            "alpine",
+            Output::Iso {
+                path: base.join("x.iso"),
+            },
+            base.clone(),
+        );
+        let runner = Recorder(Mutex::new(Vec::new()));
+        let ctx = Ctx {
+            runner: &runner,
+            rep: &NullReporter,
+            spec: &spec,
+        };
+        stage_squashfs(&ctx, &Alpine, &inputs, &out).unwrap();
+        let cmds = runner.0.into_inner().unwrap();
+        (base, out, cmds)
+    }
+
+    #[test]
+    fn files_every_architecture_holds_identically_are_stored_once() {
+        let (base, out, cmds) = stage("shared", &[5, 5]);
+        let dirs = [Arch::Amd64.live_dir(), Arch::Arm64.live_dir()];
+        let common: Vec<PathBuf> = dirs
+            .iter()
+            .map(|d| out.join(d).join(SHARED_SQUASHFS))
+            .collect();
+        assert!(common.iter().all(|c| c.exists()));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            assert_eq!(
+                fs::metadata(&common[0]).unwrap().ino(),
+                fs::metadata(&common[1]).unwrap().ino()
+            );
+        }
+        // One shared image, then one image per architecture without the shared files.
+        assert_eq!(cmds.iter().filter(|c| c.program == "mksquashfs").count(), 3);
+        for d in &dirs {
+            let list = fs::read_to_string(base.join(format!("{d}.exclude"))).unwrap();
+            let lines: Vec<&str> = list.lines().collect();
+            assert!(lines.contains(&"lib/firmware/blob.bin"), "{lines:?}");
+            assert!(lines.contains(&"boot/vmlinuz-lts"), "{lines:?}");
+            assert!(!lines.contains(&"usr/bin/tool"), "{lines:?}");
+        }
+    }
+
+    #[test]
+    fn nothing_is_split_out_when_the_architectures_share_no_file() {
+        let (base, out, cmds) = stage("unshared", &[5, 6]);
+        assert!(!out
+            .join(Arch::Amd64.live_dir())
+            .join(SHARED_SQUASHFS)
+            .exists());
+        assert_eq!(cmds.iter().filter(|c| c.program == "mksquashfs").count(), 2);
+        let list =
+            fs::read_to_string(base.join(format!("{}.exclude", Arch::Amd64.live_dir()))).unwrap();
+        assert!(!list.contains("lib/firmware/blob.bin"));
+    }
 }
