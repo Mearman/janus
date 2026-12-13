@@ -32,7 +32,7 @@ boot() { # name arch firmware(bios|uefi) log boot-args...
   elif [ "$fw" = uefi ] && grep -q "UEFI firmware for .* not found" <<<"$out"; then
     echo "  skip  $name (no UEFI firmware on this host: $(grep -o 'install [^)]*' <<<"$out"))"
   else
-    echo "  FAIL  $name (see $log)"; fail=1
+    echo "  FAIL  $name (see $log)"; tail -n 6 <<<"$out" | sed 's/^/        /'; fail=1
   fi
 }
 
