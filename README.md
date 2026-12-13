@@ -110,7 +110,7 @@ firmware (`janus doctor` lists what is found):
 | riscv64 | `qemu-efi-riscv64` | machine runs with `acpi=off` so the firmware passes a device tree |
 | loongarch64 | `qemu-efi-loongarch64` (`/usr/share/qemu-efi-loongarch64/QEMU_EFI.fd`) | Debian builds this edk2 image from source; the package is architecture-independent, so on Ubuntu 26.04 it installs with `dpkg -i` from deb.debian.org's `pool/main/e/edk2/`. QEMU loads it with `-bios`. The `scripts/e2e-arch.sh loongarch64` checks (boot, data-only and full persistence) pass with it. Not yet booted on real hardware. |
 
-Also needed: `qemu-system-misc` (riscv64, loongarch64), `qemu-system-arm`, `qemu-system-x86`.
+Also needed: `qemu-system-misc` (loongarch64, and riscv64 on distributions that have not split it out), `qemu-system-riscv` (riscv64 on Ubuntu 26.04 and other releases that package it separately), `qemu-system-arm`, `qemu-system-x86`.
 
 ## Testing
 

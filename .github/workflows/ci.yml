@@ -113,7 +113,7 @@ jobs:
       - name: Host tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwayland-dev libfontconfig-dev xorriso mtools dosfstools squashfs-tools e2fsprogs grub-pc-bin grub-efi-amd64-bin grub-common qemu-system-x86 qemu-system-arm qemu-system-misc ovmf qemu-efi-aarch64 qemu-efi-riscv64 qemu-utils qemu-user
+          sudo apt-get install -y --no-install-recommends libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwayland-dev libfontconfig-dev xorriso mtools dosfstools squashfs-tools e2fsprogs grub-pc-bin grub-efi-amd64-bin grub-common qemu-system-x86 qemu-system-arm qemu-system-misc qemu-system-riscv ovmf qemu-efi-aarch64 qemu-efi-riscv64 qemu-utils qemu-user
       - name: 32-bit UEFI firmware
         run: |
           curl -fsSLO https://deb.debian.org/debian/pool/main/e/edk2/ovmf-ia32_2025.02-8+deb13u1_all.deb
