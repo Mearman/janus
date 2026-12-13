@@ -19,6 +19,10 @@ Debian bookworm has no riscv64, and Alpine's loongarch64 kernel is `linux-lts`. 
 A build for an architecture the chosen distro does not publish fails before any
 work starts.
 
+### Shared files
+
+A medium holding several architectures stores each file that every one of them has identically (same content, size, permissions and owner, found by checksum) once, not once per architecture. Most of a system's size is such data (firmware above all), so the saving is large and grows with every architecture added. The shared files go into one `common.squashfs` that sits in each architecture's live directory as a hard link: an ISO 9660 image records that as one extent and an ext4 image as one inode, so ISOs, raw images and drives all hold it once. At boot the live system mounts it beneath the architecture's own image. Files under 128 KiB, and anything under `boot/`, stay per architecture, and a build for a single architecture has nothing to share. `scripts/e2e-shared.sh` measures the saving and boots every architecture from the shared medium.
+
 ```
 janus build --iso out.iso                          # RAM-only live system
 janus build --image disk.img --persistence full    # shared /home + per-arch overlays
