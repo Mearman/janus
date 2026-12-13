@@ -53,7 +53,9 @@ after=$(bytes "$WORK/all.iso"); echo "  $after bytes"
 if [ "$after" -lt "$before" ]; then echo "  ok    smaller than the single-architecture ISOs together"
 else echo "  FAIL  not smaller than the single-architecture ISOs together"; fail=1; fi
 for a in "${LIST[@]}"; do
-  if xorriso -indev "$WORK/all.iso" -find "/live-$a" -name common.squashfs 2>/dev/null | grep -q common.squashfs; then
+  # Read the whole listing first: `grep -q` closing the pipe early fails the pipeline under pipefail.
+  listing=$(xorriso -indev "$WORK/all.iso" -find "/live-$a" -name common.squashfs 2>/dev/null || true)
+  if grep -q common.squashfs <<<"$listing"; then
     echo "  ok    $a live directory holds common.squashfs"
   else
     echo "  FAIL  $a live directory has no common.squashfs"; fail=1
