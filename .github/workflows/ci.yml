@@ -99,12 +99,20 @@ jobs:
           name: e2e-uefi-logs
           path: janus-work/*.log
 
-  # Every architecture booting from a medium that stores the shared files once. Slow, so label-gated like the other end-to-end jobs.
+  # Every architecture booting from a medium that stores the shared files once, for each distribution. Slow, so label-gated like the other end-to-end jobs.
   e2e-shared:
     needs: check
     if: contains(github.event.pull_request.labels.*.name, 'e2e-bios')
     runs-on: ubuntu-latest
-    timeout-minutes: 240
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - distro: alpine
+            archs: amd64,arm64,armhf,i386,riscv64,loongarch64
+          - distro: debian
+            archs: amd64,arm64
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -113,22 +121,28 @@ jobs:
       - name: Host tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwayland-dev libfontconfig-dev xorriso mtools dosfstools squashfs-tools e2fsprogs grub-pc-bin grub-efi-amd64-bin grub-common qemu-system-x86 qemu-system-arm qemu-system-misc qemu-system-riscv ovmf qemu-efi-aarch64 qemu-efi-riscv64 qemu-utils qemu-user
-      - name: 32-bit UEFI firmware
+          sudo apt-get install -y --no-install-recommends libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwayland-dev libfontconfig-dev xorriso mtools dosfstools squashfs-tools e2fsprogs grub-pc-bin grub-efi-amd64-bin grub-common qemu-system-x86 qemu-system-arm qemu-system-misc qemu-system-riscv ovmf qemu-efi-aarch64 qemu-efi-riscv64 qemu-utils qemu-user debootstrap debian-archive-keyring
+      # Ubuntu 26.04 no longer packages the 32-bit x86, 32-bit Arm or LoongArch UEFI firmware, so it comes from Debian (the packages are architecture-independent).
+      - name: Firmware Ubuntu lacks
         run: |
-          curl -fsSLO https://deb.debian.org/debian/pool/main/e/edk2/ovmf-ia32_2025.02-8+deb13u1_all.deb
-          echo "c3fb803bd8a066ef7065c4dfce2a2ecf29ee35d1de42ea5f8b320de9cf317b7c  ovmf-ia32_2025.02-8+deb13u1_all.deb" | sha256sum -c -
-          sudo dpkg -i ovmf-ia32_2025.02-8+deb13u1_all.deb
+          base=https://deb.debian.org/debian/pool/main/e/edk2
+          v=2025.02-8+deb13u1
+          for pair in "ovmf-ia32:c3fb803bd8a066ef7065c4dfce2a2ecf29ee35d1de42ea5f8b320de9cf317b7c" "qemu-efi-arm:0c5ad24a7cb42d1080100340c71c8938c1f6787030891c2169ca6d54cf193abc" "qemu-efi-loongarch64:2a1bd3b00413af313d6105f38bda3f8156be514f5026f3ec29ba8e81b68f0633"; do
+            pkg=${pair%%:*}; sum=${pair##*:}
+            curl -fsSLO "$base/${pkg}_${v}_all.deb"
+            echo "$sum  ${pkg}_${v}_all.deb" | sha256sum -c -
+            sudo dpkg -i "${pkg}_${v}_all.deb"
+          done
       - run: cargo build --release -p janusboot
       - name: Build and boot the shared media
         run: |
-          # Four architectures keep the work within the runner's /mnt volume; the six-architecture build is the release job.
+          # Every architecture's system is unpacked at once; the runner's /mnt volume has the room.
           sudo mkdir -p /mnt/janus-work && sudo chown "$USER" /mnt/janus-work
-          sudo env PATH="$PATH" JANUS="$PWD/target/release/janus" WORK=/mnt/janus-work ARCHS=amd64,arm64,i386,riscv64 TIMEOUT=600 scripts/e2e-shared.sh
+          sudo env PATH="$PATH" JANUS="$PWD/target/release/janus" WORK=/mnt/janus-work DISTRO="${{ matrix.distro }}" ARCHS="${{ matrix.archs }}" TIMEOUT=600 scripts/e2e-shared.sh
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: e2e-shared-logs
+          name: e2e-shared-logs-${{ matrix.distro }}
           path: /mnt/janus-work/*.log
 
   # Decide whether the commits on main since the last tag call for a release, and which version.
