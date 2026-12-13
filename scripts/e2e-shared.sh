@@ -93,6 +93,9 @@ file="$WORK/device.img"; rm -f "$file"; truncate -s 6144M "$file"
 dev=$(losetup --find --show "$file")
 trap 'losetup -d "$dev" 2>/dev/null || true' EXIT
 build --arch "$ARCHS" --device "$dev" --yes-erase "$dev"
+dev_kib=$(allocated "$file"); echo "  device backing file $dev_kib KiB allocated (single-architecture images together $before_img KiB)"
+if [ "$dev_kib" -lt "$before_img" ]; then echo "  ok    the device holds less than the single-architecture images together"
+else echo "  FAIL  the device is not smaller than the single-architecture images together"; fail=1; fi
 for a in "${LIST[@]}"; do
   if x86 "$a"; then boot "$a boots from the shared device under BIOS" "$a" bios "$a-shared-dev-bios" --disk "$dev"; fi
   boot "$a boots from the shared device under UEFI" "$a" uefi "$a-shared-dev-uefi" --disk "$dev"

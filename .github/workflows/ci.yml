@@ -104,15 +104,18 @@ jobs:
     needs: check
     if: contains(github.event.pull_request.labels.*.name, 'e2e-bios')
     runs-on: ubuntu-latest
-    timeout-minutes: 300
+    timeout-minutes: 360
     strategy:
       fail-fast: false
       matrix:
         include:
           - distro: alpine
             archs: amd64,arm64,armhf,i386,riscv64,loongarch64
+          # Each distribution with every architecture it publishes (Debian bookworm has no riscv64, Ubuntu no i386 or loongarch64).
           - distro: debian
-            archs: amd64,arm64
+            archs: amd64,arm64,armhf,i386
+          - distro: ubuntu
+            archs: amd64,arm64,armhf,riscv64
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
