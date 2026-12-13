@@ -389,6 +389,7 @@ sync
     echo "JANUS-SYS-FILE: $(cat "$g" 2>/dev/null)"
     echo "JANUS-ROOT-FS: $(findmnt -no FSTYPE /usr 2>/dev/null | tr '\n' ' ')"
     echo "JANUS-ETC-FS: $(findmnt -no FSTYPE /etc 2>/dev/null | tr '\n' ' ')"
+    if [ -e /.janus-shared ]; then echo "JANUS-SHARED-LAYER: yes"; else echo "JANUS-SHARED-LAYER: no"; fi
     echo "JANUS-DONE"
 } > /dev/console 2>&1
 "#,
