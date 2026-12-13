@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+# End-to-end check that files every architecture holds identically are stored once: scripts/e2e-shared.sh Builds a multi-architecture ISO and raw image, compares their sizes with the single-architecture builds, checks the shared squashfs is on the medium once, and boots every architecture from the multi-architecture medium (BIOS and UEFI for x86, UEFI for the rest). Needs root (chroot/mount), qemu for each architecture, UEFI firmware and the build tools (run `janus doctor`).
+set -euo pipefail
+cd "$(dirname "$0")/.."
+JANUS=${JANUS:-target/release/janus}
+WORK=${WORK:-janus-work-shared}
+DISTRO=${DISTRO:-alpine}
+ARCHS=${ARCHS:-amd64,arm64,i386}
+case "$DISTRO" in
+  alpine) KERNEL=${KERNEL:-linux-lts} ;;
+  debian) KERNEL=${KERNEL:-} ;;
+  *) KERNEL=${KERNEL:-linux-image-virtual} ;;
+esac
+TIMEOUT=${TIMEOUT:-300}
+mkdir -p "$WORK"
+fail=0
+IFS=, read -r -a LIST <<<"$ARCHS"
+
+build() { # args...
+  "$JANUS" build --distro "$DISTRO" ${KERNEL:+--kernel-package "$KERNEL"} --selftest --workdir "$WORK/build" "$@" >/dev/null
+}
+
+bytes() { stat -c %s "$1" 2>/dev/null || stat -f %z "$1"; }
+allocated() { du -k "$1" | cut -f1; }
+
+boot() { # name arch firmware(bios|uefi) log boot-args...
+  local name=$1 arch=$2 fw=$3 log=$WORK/$4.log; shift 4
+  local flag=""; [ "$fw" = bios ] && flag=--bios
+  local out
+  if out=$("$JANUS" test-boot --arch "$arch" $flag --timeout "$TIMEOUT" --log "$log" "$@" 2>&1); then
+    echo "  ok    $name"
+  elif [ "$fw" = uefi ] && grep -q "UEFI firmware for .* not found" <<<"$out"; then
+    echo "  skip  $name (no UEFI firmware on this host: $(grep -o 'install [^)]*' <<<"$out"))"
+  else
+    echo "  FAIL  $name (see $log)"; fail=1
+  fi
+}
+
+x86() { [ "$1" = amd64 ] || [ "$1" = i386 ]; }
+
+echo "== single-architecture ISOs (before)"
+before=0
+for a in "${LIST[@]}"; do
+  build --arch "$a" --iso "$WORK/$a.iso"
+  s=$(bytes "$WORK/$a.iso"); before=$((before + s)); echo "  $a $s bytes"
+done
+echo "  total $before bytes"
+
+echo "== multi-architecture ISO (after)"
+build --arch "$ARCHS" --iso "$WORK/all.iso"
+after=$(bytes "$WORK/all.iso"); echo "  $after bytes"
+if [ "$after" -lt "$before" ]; then echo "  ok    smaller than the single-architecture ISOs together"
+else echo "  FAIL  not smaller than the single-architecture ISOs together"; fail=1; fi
+for a in "${LIST[@]}"; do
+  if xorriso -indev "$WORK/all.iso" -find "/live-$a" -name common.squashfs 2>/dev/null | grep -q common.squashfs; then
+    echo "  ok    $a live directory holds common.squashfs"
+  else
+    echo "  FAIL  $a live directory has no common.squashfs"; fail=1
+  fi
+done
+
+echo "== multi-architecture ISO boots"
+for a in "${LIST[@]}"; do
+  if x86 "$a"; then boot "$a boots from the shared ISO under BIOS" "$a" bios "$a-shared-iso-bios" --iso "$WORK/all.iso"; fi
+  boot "$a boots from the shared ISO under UEFI" "$a" uefi "$a-shared-iso-uefi" --iso "$WORK/all.iso"
+done
+
+echo "== raw images (before and after, allocated KiB)"
+before_img=0
+for a in "${LIST[@]}"; do
+  build --arch "$a" --image "$WORK/$a.img" --size-mib 4096
+  s=$(allocated "$WORK/$a.img"); before_img=$((before_img + s)); echo "  $a $s KiB"
+done
+build --arch "$ARCHS" --image "$WORK/all.img" --size-mib 6144
+after_img=$(allocated "$WORK/all.img"); echo "  together $before_img KiB, multi-architecture $after_img KiB"
+if [ "$after_img" -lt "$before_img" ]; then echo "  ok    multi-architecture image is smaller than the single-architecture images together"
+else echo "  FAIL  multi-architecture image is not smaller"; fail=1; fi
+for a in "${LIST[@]}"; do
+  if x86 "$a"; then boot "$a boots from the shared image under BIOS" "$a" bios "$a-shared-img-bios" --disk "$WORK/all.img"; fi
+  boot "$a boots from the shared image under UEFI" "$a" uefi "$a-shared-img-uefi" --disk "$WORK/all.img"
+done
+
+[ "$fail" = 0 ] && echo "ALL PASSED" || { echo "SOME CHECKS FAILED"; exit 1; }
