@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# End-to-end check that files every architecture holds identically are stored once: scripts/e2e-shared.sh Builds a multi-architecture ISO and raw image, compares their sizes with the single-architecture builds, checks the shared squashfs is on the medium once, and boots every architecture from the multi-architecture medium (BIOS and UEFI for x86, UEFI for the rest). Needs root (chroot/mount), qemu for each architecture, UEFI firmware and the build tools (run `janus doctor`).
+# End-to-end check that files every architecture holds identically are stored once: scripts/e2e-shared.sh Builds a multi-architecture ISO, raw image and block device (a loop device), compares their sizes with the single-architecture builds, checks the shared squashfs is on the medium once, and boots every architecture from the multi-architecture medium (BIOS and UEFI for x86, UEFI for the rest). Needs root (chroot/mount), qemu for each architecture, UEFI firmware and the build tools (run `janus doctor`).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 JANUS=${JANUS:-target/release/janus}
@@ -83,5 +83,17 @@ for a in "${LIST[@]}"; do
   if x86 "$a"; then boot "$a boots from the shared image under BIOS" "$a" bios "$a-shared-img-bios" --disk "$WORK/all.img"; fi
   boot "$a boots from the shared image under UEFI" "$a" uefi "$a-shared-img-uefi" --disk "$WORK/all.img"
 done
+
+echo "== block device"
+# The device output writes the same medium through a loop device, so a drive holds the shared image once too.
+file="$WORK/device.img"; rm -f "$file"; truncate -s 6144M "$file"
+dev=$(losetup --find --show "$file")
+trap 'losetup -d "$dev" 2>/dev/null || true' EXIT
+build --arch "$ARCHS" --device "$dev" --yes-erase "$dev"
+for a in "${LIST[@]}"; do
+  if x86 "$a"; then boot "$a boots from the shared device under BIOS" "$a" bios "$a-shared-dev-bios" --disk "$dev"; fi
+  boot "$a boots from the shared device under UEFI" "$a" uefi "$a-shared-dev-uefi" --disk "$dev"
+done
+losetup -d "$dev"; trap - EXIT; rm -f "$file"
 
 [ "$fail" = 0 ] && echo "ALL PASSED" || { echo "SOME CHECKS FAILED"; exit 1; }
