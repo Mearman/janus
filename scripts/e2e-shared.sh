@@ -43,6 +43,7 @@ before=0
 for a in "${LIST[@]}"; do
   build --arch "$a" --iso "$WORK/$a.iso"
   s=$(bytes "$WORK/$a.iso"); before=$((before + s)); echo "  $a $s bytes"
+  rm -f "$WORK/$a.iso" # only its size is compared; keeping every one would exhaust a small host
 done
 echo "  total $before bytes"
 
@@ -70,6 +71,7 @@ before_img=0
 for a in "${LIST[@]}"; do
   build --arch "$a" --image "$WORK/$a.img" --size-mib 4096
   s=$(allocated "$WORK/$a.img"); before_img=$((before_img + s)); echo "  $a $s KiB"
+  rm -f "$WORK/$a.img"
 done
 build --arch "$ARCHS" --image "$WORK/all.img" --size-mib 6144
 after_img=$(allocated "$WORK/all.img"); echo "  together $before_img KiB, multi-architecture $after_img KiB"
