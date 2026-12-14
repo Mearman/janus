@@ -1,17 +1,17 @@
 {
-  "version": "0.3.2",
+  "version": "0.3.3",
   "description": "Build one bootable medium that boots machines of several CPU architectures",
   "homepage": "https://github.com/Mearman/janus",
   "license": "MIT OR Apache-2.0",
   "architecture": {
     "64bit": {
-      "url": "https://github.com/Mearman/janus/releases/download/v0.3.2/janus-x86_64-pc-windows-msvc.zip",
-      "hash": "3e9f3f708671b11c84a9da7158a9bf9a3d4537a07db668332fa7e7a7512702f2",
+      "url": "https://github.com/Mearman/janus/releases/download/v0.3.3/janus-x86_64-pc-windows-msvc.zip",
+      "hash": "23f15d49e18f5d96393462d01c3b13ec946d54cf34459f1b0b90fd371c9df251",
       "extract_dir": "janus-x86_64-pc-windows-msvc"
     },
     "arm64": {
-      "url": "https://github.com/Mearman/janus/releases/download/v0.3.2/janus-aarch64-pc-windows-msvc.zip",
-      "hash": "8abff1ef146cad4b23cebdd68e8dba3aff4ca8bd76374c073d513aed017bd34b",
+      "url": "https://github.com/Mearman/janus/releases/download/v0.3.3/janus-aarch64-pc-windows-msvc.zip",
+      "hash": "fc829add6b65bbb32118b53584d9db6f84f59e9ebc77c094df9e03a3efc88915",
       "extract_dir": "janus-aarch64-pc-windows-msvc"
     }
   },
