@@ -140,7 +140,9 @@ fn stage_squashfs(
             .join(format!("{}.exclude", inp.arch.live_dir()));
         let mut text = String::new();
         for p in &excluded {
-            text.push_str(&p.to_string_lossy());
+            // mksquashfs reads names separated by `/` whatever the host's own separator is.
+            let names: Vec<_> = p.iter().map(|c| c.to_string_lossy()).collect();
+            text.push_str(&names.join("/"));
             text.push('\n');
         }
         fs::write(&list, text)?;

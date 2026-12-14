@@ -293,7 +293,9 @@ mod tests {
         BuildSpec::new("ubuntu", out, "/var/tmp/janus/work".into())
     }
 
+    // The helper validates absolute POSIX paths, so these tests run on Unix hosts only.
     #[test]
+    #[cfg(unix)]
     fn safe_paths() {
         assert!(safe_path(Path::new("/home/me/out.iso")).is_ok());
         assert!(safe_path(Path::new("/var/tmp/janus/out.iso")).is_ok());
@@ -312,6 +314,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn device_writes_need_confirmation() {
         let dev: PathBuf = "/dev/sdz".into();
         let mut s = spec(Output::Device { path: dev.clone() });
