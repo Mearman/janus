@@ -722,10 +722,12 @@ mod tests {
     use super::*;
     use gpui::TestAppContext;
     use janus_core::device::{BlockDevice, Partition};
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
     use std::time::{Duration, Instant};
 
-    /// A stand-in for janus-helper: reads the request, then plays back `body`.
+    /// A stand-in for janus-helper: reads the request, then plays back `body`. It is a shell script, so the tests that use it run on Unix hosts only.
+    #[cfg(unix)]
     fn fake_helper(name: &str, body: &str) -> std::path::PathBuf {
         let p =
             std::env::temp_dir().join(format!("janus-fake-helper-{name}-{}", std::process::id()));
@@ -788,6 +790,7 @@ mod tests {
     }
 
     #[gpui::test]
+    #[cfg(unix)]
     fn a_drive_is_never_written_without_the_typed_confirmation(cx: &mut TestAppContext) {
         let helper = fake_helper(
             "never",
@@ -825,6 +828,7 @@ mod tests {
     }
 
     #[gpui::test]
+    #[cfg(unix)]
     fn progress_and_warnings_reach_the_view(cx: &mut TestAppContext) {
         let helper = fake_helper(
             "progress",
@@ -856,6 +860,7 @@ echo '{"msg":"finished","output":"/home/me/janus.iso","error":null}'"#,
     }
 
     #[gpui::test]
+    #[cfg(unix)]
     fn failures_are_reported_and_a_new_build_can_start(cx: &mut TestAppContext) {
         let helper = fake_helper(
             "fail",
