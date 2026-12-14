@@ -114,7 +114,7 @@ Also needed: `qemu-system-misc` (loongarch64, and riscv64 on distributions that 
 
 ## Testing
 
-CI (`.github/workflows/ci.yml`) runs on every pull request and push to main: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace`. It does not run the QEMU end-to-end scripts below, which need root, firmware and fleet hosts, so those are run by hand.
+CI (`.github/workflows/ci.yml`) runs on every pull request and push to main: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace` on Linux. The `check-os` job repeats clippy and the tests on macOS (Apple silicon and Intel) and Windows (x86_64 and arm64), builds the release binary and checks that it starts and that `janus doctor` and `janus build` refuse cleanly, since building media needs Linux. It does not run the QEMU end-to-end scripts below, which need root, firmware and fleet hosts, so those are run by hand.
 
 `cargo test` runs unit tests, including headless GPUI tests. `scripts/e2e.sh`
 builds media and boots them under QEMU on amd64 and arm64
