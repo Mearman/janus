@@ -80,11 +80,16 @@ pub fn helper_command() -> Vec<String> {
     cmd
 }
 
-/// Effective user id of this process, read without unsafe code.
+/// Effective user id of this process, or `None` on a host without Unix user ids.
+#[cfg(unix)]
 pub fn effective_uid() -> Option<u32> {
-    let status = std::fs::read_to_string("/proc/self/status").ok()?;
-    let line = status.lines().find(|l| l.starts_with("Uid:"))?;
-    line.split_whitespace().nth(2)?.parse().ok()
+    Some(rustix::process::geteuid().as_raw())
+}
+
+/// Effective user id of this process, or `None` on a host without Unix user ids.
+#[cfg(not(unix))]
+pub fn effective_uid() -> Option<u32> {
+    None
 }
 
 /// The GUI must not run as root; the helper is the only privileged part.
@@ -121,6 +126,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn forwards_events_then_the_result() {
         let script = r#"read l
 echo '{"msg":"event","event":{"kind":"stage","index":1,"total":2,"name":"Checking host tools"}}'
@@ -143,6 +149,7 @@ echo '{"msg":"finished","output":"/home/me/x.iso","error":null}'"#;
     }
 
     #[test]
+    #[cfg(unix)]
     fn reports_a_failure_message() {
         let script = r#"read l
 echo '{"msg":"finished","output":null,"error":"request refused: nope"}'"#;
@@ -159,6 +166,7 @@ echo '{"msg":"finished","output":null,"error":"request refused: nope"}'"#;
     }
 
     #[test]
+    #[cfg(unix)]
     fn cancel_is_forwarded_to_the_helper() {
         // The fake helper finishes only after it receives the Cancel line.
         let script = r#"read l
@@ -171,6 +179,7 @@ echo '{"msg":"finished","output":null,"error":"cancelled"}'"#;
     }
 
     #[test]
+    #[cfg(unix)]
     fn uid_is_readable() {
         assert!(effective_uid().is_some());
     }

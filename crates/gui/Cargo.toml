@@ -24,5 +24,9 @@ gpui_platform = { version = "=0.3.0", features = ["x11", "wayland"] }
 anyhow.workspace = true
 env_logger = "0.11"
 
+# Reads the effective user id without unsafe code; Windows has no such id.
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1.1.6", default-features = false, features = ["process", "std"] }
+
 [dev-dependencies]
 gpui = { version = "=0.3.0", features = ["test-support"] }
