@@ -769,6 +769,7 @@ mod tests {
             .unwrap();
     }
 
+    #[cfg(unix)]
     fn wait_for_result(
         cx: &mut TestAppContext,
         w: gpui::WindowHandle<JanusApp>,

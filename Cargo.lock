@@ -2899,6 +2899,7 @@ dependencies = [
  "gpui",
  "gpui_platform",
  "janusboot-core",
+ "rustix",
 ]
 
 [[package]]
