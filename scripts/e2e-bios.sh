@@ -7,7 +7,7 @@ WORK=${WORK:-janus-work-bios}
 DISTRO=${DISTRO:-alpine}
 case "$DISTRO" in
   alpine) KERNEL=${KERNEL:-linux-virt}; KERNEL_I386=${KERNEL_I386:-linux-lts} ;;
-  debian) KERNEL=${KERNEL:-}; KERNEL_I386=${KERNEL_I386:-} ;;
+  debian|fedora) KERNEL=${KERNEL:-}; KERNEL_I386=${KERNEL_I386:-} ;;
   *) KERNEL=${KERNEL:-linux-image-virtual}; KERNEL_I386=${KERNEL_I386:-$KERNEL} ;;
 esac
 TIMEOUT=${TIMEOUT:-300}

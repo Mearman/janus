@@ -8,7 +8,7 @@ DISTRO=${DISTRO:-alpine}
 ARCHS=${ARCHS:-amd64,arm64,i386}
 case "$DISTRO" in
   alpine) KERNEL=${KERNEL:-linux-lts} ;;
-  debian) KERNEL=${KERNEL:-} ;;
+  debian|fedora) KERNEL=${KERNEL:-} ;;
   *) KERNEL=${KERNEL:-linux-image-virtual} ;;
 esac
 TIMEOUT=${TIMEOUT:-300}

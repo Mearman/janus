@@ -8,13 +8,20 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 JANUS=${JANUS:-target/release/janus}
 WORK=${WORK:-janus-work}
-DISTRO=${DISTRO:-ubuntu}   # ubuntu | debian | alpine
-# Debian names its kernel package per architecture, so the adapter's own choice is used unless KERNEL is set.
+DISTRO=${DISTRO:-ubuntu}   # ubuntu | debian | alpine | fedora
+# Debian and Fedora use each adapter's own kernel package unless KERNEL is set.
 case "$DISTRO" in
   alpine) KERNEL=${KERNEL:-linux-virt} ;;
-  debian) KERNEL=${KERNEL:-} ;;
+  debian|fedora) KERNEL=${KERNEL:-} ;;
   *) KERNEL=${KERNEL:-linux-image-virtual} ;;
 esac
+if [ "$DISTRO" = fedora ]; then
+  IMAGE_SIZE_MIB=${IMAGE_SIZE_MIB:-3072}
+  INSTALLED_SIZE_MIB=${INSTALLED_SIZE_MIB:-6144}
+else
+  IMAGE_SIZE_MIB=${IMAGE_SIZE_MIB:-2048}
+  INSTALLED_SIZE_MIB=${INSTALLED_SIZE_MIB:-5120}
+fi
 KERNEL_ARGS=(${KERNEL:+--kernel-package "$KERNEL"})
 TIMEOUT=${TIMEOUT:-570}
 mkdir -p "$WORK/out"
@@ -104,7 +111,7 @@ scenario_image() {
   echo "== disk image, full persistence: one GPT disk boots both architectures"
   local img="$WORK/out/full.img"
   "$JANUS" build --distro "$DISTRO" "${KERNEL_ARGS[@]}" --selftest --persistence full \
-    --image "$img" --size-mib 2048 --workdir "$WORK" >/dev/null
+    --image "$img" --size-mib "$IMAGE_SIZE_MIB" --workdir "$WORK" >/dev/null
   check "image has 5 partitions" <(sfdisk -d "$img") 'full.img5'
   boot_disk amd64 "$WORK/img-amd64.log" "$img"
   check "amd64 boots from the disk" "$WORK/img-amd64.log" "JANUS-BOOT-OK arch=x86_64"
@@ -128,7 +135,7 @@ scenario_installed() {
   echo "== installed: a writable root per architecture + shared /home"
   local img="$WORK/out/installed.img"
   "$JANUS" build --distro "$DISTRO" "${KERNEL_ARGS[@]}" --selftest --persistence installed \
-    --image "$img" --size-mib 5120 --workdir "$WORK" >/dev/null
+    --image "$img" --size-mib "$INSTALLED_SIZE_MIB" --workdir "$WORK" >/dev/null
   boot_disk amd64 "$WORK/inst-amd64.log" "$img"
   check "amd64 boots from root-amd64" "$WORK/inst-amd64.log" "root=LABEL=root-amd64"
   check "amd64 /home is its own mount" "$WORK/inst-amd64.log" "JANUS-HOME-SOURCE: /dev/vda[0-9]* ext4"
@@ -146,7 +153,9 @@ scenario_hybrid() {
   build data-only
   local img="$WORK/out/hybrid-usb.img"
   cp "$WORK/out/data-only.iso" "$img"
-  "$JANUS" persist-add --distro "$DISTRO" --target "$img" --persistence data-only --grow-to-mib 1200 --workdir "$WORK" >/dev/null
+  local grow=$(( $(stat -c %s "$img") / 1048576 + 600 ))
+  [ "$grow" -lt 1200 ] && grow=1200
+  "$JANUS" persist-add --distro "$DISTRO" --target "$img" --persistence data-only --grow-to-mib "$grow" --workdir "$WORK" >/dev/null
   check "partition labelled persistence was appended" <(sfdisk -d "$img") 'name="persistence"'
   boot_disk amd64 "$WORK/hyb-amd64.log" "$img"
   check "amd64 finds it by label" "$WORK/hyb-amd64.log" "JANUS-HOME-SOURCE: /dev/vda4"

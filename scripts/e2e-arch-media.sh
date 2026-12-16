@@ -15,7 +15,7 @@ DISTRO=${DISTRO:-ubuntu}
 # Debian names its kernel package per architecture, so the adapter's own choice is used unless KERNEL is set.
 case "$DISTRO" in
   alpine) KERNEL=${KERNEL:-linux-virt} ;;
-  debian) KERNEL=${KERNEL:-} ;;
+  debian|fedora) KERNEL=${KERNEL:-} ;;
   *) KERNEL=${KERNEL:-linux-image-virtual} ;;
 esac
 KERNEL_ARGS=(${KERNEL:+--kernel-package "$KERNEL"})
@@ -106,7 +106,10 @@ scenario_packages() {
   if [ "$DISTRO" != alpine ]; then
     check "libc6-i386 skipped on $ARCH" "$out" "libc6-i386.*$ARCH\|$ARCH.*libc6-i386"
     local root; root=$(ls -d "$WORK"/rootfs/*-"$ARCH" | head -1)
-    if chroot "$root" dpkg -s htop >/dev/null 2>&1; then echo "  ok    htop installed on $ARCH"
+    if [ "$DISTRO" = fedora ]; then
+      if chroot "$root" rpm -q htop >/dev/null 2>&1; then echo "  ok    htop installed on $ARCH"
+      else echo "  FAIL  htop missing on $ARCH"; fail=1; fi
+    elif chroot "$root" dpkg -s htop >/dev/null 2>&1; then echo "  ok    htop installed on $ARCH"
     else echo "  FAIL  htop missing on $ARCH"; fail=1; fi
   fi
 }

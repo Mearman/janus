@@ -143,6 +143,8 @@ jobs:
             archs: amd64,arm64,armhf,i386
           - distro: ubuntu
             archs: amd64,arm64,armhf,riscv64
+          - distro: fedora
+            archs: amd64,arm64
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -151,7 +153,7 @@ jobs:
       - name: Host tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwayland-dev libfontconfig-dev xorriso mtools dosfstools squashfs-tools e2fsprogs grub-pc-bin grub-efi-amd64-bin grub-common qemu-system-x86 qemu-system-arm qemu-system-misc qemu-system-riscv ovmf qemu-efi-aarch64 qemu-efi-riscv64 qemu-utils qemu-user debootstrap debian-archive-keyring
+          sudo apt-get install -y --no-install-recommends libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwayland-dev libfontconfig-dev xorriso mtools dosfstools squashfs-tools e2fsprogs grub-pc-bin grub-efi-amd64-bin grub-common qemu-system-x86 qemu-system-arm qemu-system-misc qemu-system-riscv ovmf qemu-efi-aarch64 qemu-efi-riscv64 qemu-utils qemu-user debootstrap debian-archive-keyring zstd
       # Ubuntu 26.04 no longer packages the 32-bit x86, 32-bit Arm or LoongArch UEFI firmware, so it comes from Debian (the packages are architecture-independent).
       - name: Firmware Ubuntu lacks
         run: |
