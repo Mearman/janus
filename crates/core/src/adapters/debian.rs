@@ -2,6 +2,8 @@
 //! live-boot for the live system and persistence.
 
 use crate::adapter::{set_mode, BootArtifacts, Ctx, OsAdapter, PersistVolume, SyncReport};
+use crate::adapters::common;
+pub use crate::adapters::common::{arch_label, SHARED_LABEL};
 use crate::arch::Arch;
 use crate::chroot::Chroot;
 use crate::event::Event;
@@ -21,9 +23,6 @@ enum Flavor {
 pub struct DebianFamily {
     flavor: Flavor,
 }
-
-/// Label of the volume shared by every architecture.
-pub const SHARED_LABEL: &str = "persistence";
 
 impl DebianFamily {
     pub fn debian() -> Self {
@@ -178,55 +177,7 @@ impl OsAdapter for DebianFamily {
     }
 
     fn configure_live(&self, ctx: &Ctx, arch: Arch, rootfs: &Path) -> Result<()> {
-        fs::write(rootfs.join("etc/hostname"), "janus\n")?;
-        fs::write(
-            rootfs.join("etc/hosts"),
-            "127.0.0.1 localhost\n127.0.1.1 janus\n",
-        )?;
-
-        // DHCP on any wired interface via systemd-networkd.
-        let net = rootfs.join("etc/systemd/network");
-        fs::create_dir_all(&net)?;
-        fs::write(
-            net.join("20-wired.network"),
-            "[Match]\nName=en* eth*\n\n[Network]\nDHCP=yes\n",
-        )?;
-
-        let ch = Chroot::enter(ctx.runner, ctx.rep, rootfs)?;
-        if ch.run("id", &["user"]).is_err() {
-            ch.run("useradd", &["-m", "-s", "/bin/bash", "-G", "sudo", "user"])?;
-        }
-        ch.run("sh", &["-c", "echo 'user:live' | chpasswd"])?;
-        fs::write(
-            rootfs.join("etc/sudoers.d/90-janus"),
-            "user ALL=(ALL) NOPASSWD:ALL\n",
-        )?;
-        set_mode(&rootfs.join("etc/sudoers.d/90-janus"), 0o440)?;
-        ch.run(
-            "systemctl",
-            &[
-                "enable",
-                "systemd-networkd.service",
-                "systemd-resolved.service",
-            ],
-        )?;
-
-        // Auto-login on the serial console the hypervisor/firmware exposes.
-        let getty = rootfs.join(format!(
-            "etc/systemd/system/serial-getty@{}.service.d",
-            arch.serial_console()
-        ));
-        fs::create_dir_all(&getty)?;
-        fs::write(
-            getty.join("autologin.conf"),
-            "[Service]\nExecStart=\nExecStart=-/sbin/agetty --autologin user --noclear --keep-baud 115200,38400,9600 %I $TERM\n",
-        )?;
-
-        if ctx.spec.selftest {
-            install_selftest(rootfs)?;
-            ch.run("systemctl", &["enable", "janus-selftest.service"])?;
-        }
-        Ok(())
+        common::configure_systemd_live(ctx, arch, rootfs, "sudo")
     }
 
     fn sync_packages(
@@ -332,74 +283,8 @@ impl OsAdapter for DebianFamily {
     }
 
     fn persistence_volumes(&self, persistence: Persistence, archs: &[Arch]) -> Vec<PersistVolume> {
-        let shared = PersistVolume {
-            label: SHARED_LABEL.into(),
-            arch: None,
-            conf_name: "persistence.conf".into(),
-            conf: "/home\n".into(),
-        };
-        match persistence {
-            Persistence::None | Persistence::Installed => vec![],
-            Persistence::DataOnly => vec![shared],
-            Persistence::Full => {
-                let mut v = vec![shared];
-                for &a in archs {
-                    v.push(PersistVolume {
-                        label: arch_label(a),
-                        arch: Some(a),
-                        conf_name: "persistence.conf".into(),
-                        // Per-architecture system directories; /home is shared.
-                        conf: "/etc union\n/usr union\n/var union\n/opt union\n".into(),
-                    });
-                }
-                v
-            }
-        }
+        common::persistence_volumes(persistence, archs)
     }
-}
-
-/// Label of the per-architecture persistence volume.
-pub fn arch_label(arch: Arch) -> String {
-    format!("persist-{}", arch.deb())
-}
-
-/// Boot-time self-test: prints markers on the console so a harness can check
-/// which architecture booted and whether `/home` is shared.
-fn install_selftest(rootfs: &Path) -> Result<()> {
-    let script = rootfs.join("usr/local/sbin/janus-selftest");
-    fs::create_dir_all(script.parent().unwrap())?;
-    fs::write(
-        &script,
-        r#"#!/bin/sh
-# Prints machine-readable markers on the console.
-f=/home/user/janus-test.txt
-arch=$(uname -m)
-if [ ! -e "$f" ]; then
-    echo "written-on-$arch" > "$f" 2>/dev/null && chown user:user "$f" 2>/dev/null
-fi
-# System-level marker: lives in /etc, which a per-architecture overlay may persist.
-g=/etc/janus-sysfile
-[ -e "$g" ] || echo "sys-written-on-$arch" > "$g" 2>/dev/null
-# The harness stops the VM abruptly, so flush before reporting.
-sync
-{
-    echo "JANUS-BOOT-OK arch=$arch"
-    echo "JANUS-HOME-SOURCE: $(findmnt -no SOURCE,FSTYPE /home 2>/dev/null | tr '\n' ' ')"
-    echo "JANUS-HOME-FILE: $(cat "$f" 2>/dev/null)"
-    echo "JANUS-SYS-FILE: $(cat "$g" 2>/dev/null)"
-    echo "JANUS-ROOT-FS: $(findmnt -no FSTYPE /usr 2>/dev/null | tr '\n' ' ')"
-    echo "JANUS-ETC-FS: $(findmnt -no FSTYPE /etc 2>/dev/null | tr '\n' ' ')"
-    if [ -e /.janus-shared ]; then echo "JANUS-SHARED-LAYER: yes"; else echo "JANUS-SHARED-LAYER: no"; fi
-    echo "JANUS-DONE"
-} > /dev/console 2>&1
-"#,
-    )?;
-    set_mode(&script, 0o755)?;
-    fs::write(
-        rootfs.join("etc/systemd/system/janus-selftest.service"),
-        "[Unit]\nDescription=janus self-test markers\nAfter=local-fs.target home.mount\nWants=home.mount\n\n[Service]\nType=oneshot\nExecStart=/usr/local/sbin/janus-selftest\n\n[Install]\nWantedBy=multi-user.target\n",
-    )?;
-    Ok(())
 }
 
 #[cfg(test)]

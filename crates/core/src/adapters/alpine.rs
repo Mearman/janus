@@ -6,6 +6,7 @@
 //! Alpine.
 
 use crate::adapter::{set_mode, BootArtifacts, Ctx, OsAdapter, PersistVolume, SyncReport};
+use crate::adapters::common::{self, HostCa};
 use crate::arch::Arch;
 use crate::chroot::Chroot;
 use crate::event::Event;
@@ -16,12 +17,15 @@ use anyhow::{bail, Context, Result};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const INIT_SCRIPT: &str = include_str!("alpine_init.sh");
-const SHARED_LABEL: &str = "persistence";
+const ALPINE_INIT_TEMPLATE: &str = include_str!("alpine_init.sh");
 const DEFAULT_MIRROR: &str = "https://dl-cdn.alpinelinux.org/alpine";
 /// mkinitfs features: the base system plus what the init script needs to find
 /// and mount the medium (squashfs, overlay, ext4, vfat, optical, USB, virtio...).
 const INITRAMFS_FEATURES: &str = "ata base cdrom ext4 nvme scsi squashfs usb vfat virtio";
+
+fn render_init_script() -> String {
+    ALPINE_INIT_TEMPLATE.replace("# @LIVE_INIT@", common::LIVE_INIT_SH)
+}
 
 pub struct Alpine;
 
@@ -149,11 +153,8 @@ impl OsAdapter for Alpine {
     }
 
     fn cache_key(&self) -> String {
-        // The initramfs embeds this script, so a change must rebuild cached systems.
-        let h = INIT_SCRIPT.bytes().fold(0xcbf29ce484222325u64, |h, b| {
-            (h ^ b as u64).wrapping_mul(0x100000001b3)
-        });
-        format!("init-{h:016x}")
+        // The initramfs embeds these scripts, so a change must rebuild cached systems.
+        common::fnv1a_hex(&[common::LIVE_INIT_SH, ALPINE_INIT_TEMPLATE])
     }
 
     fn fetch_rootfs(&self, ctx: &Ctx, arch: Arch, dest: &Path) -> Result<()> {
@@ -246,7 +247,7 @@ impl OsAdapter for Alpine {
 
         let init_dir = rootfs.join("usr/share/janus");
         fs::create_dir_all(&init_dir)?;
-        fs::write(init_dir.join("init"), INIT_SCRIPT)?;
+        fs::write(init_dir.join("init"), render_init_script())?;
         set_mode(&init_dir.join("init"), 0o755)?;
 
         let ch = Chroot::enter(ctx.runner, ctx.rep, rootfs)?;
@@ -297,7 +298,7 @@ impl OsAdapter for Alpine {
         // A fresh Alpine root has no CA store, so `apk` over HTTPS fails behind a proxy
         // or on a network with its own CA. Lend it the host's bundle for this step only.
         let ca = HostCa::lend(rootfs);
-        ca.apk(&ch, &["update"])?;
+        ca.run(&ch, "apk", &["update"])?;
         for p in packages {
             // `apk search -e` prints the package name only if it exists for this architecture.
             let found = ch
@@ -316,7 +317,7 @@ impl OsAdapter for Alpine {
         if !report.installed.is_empty() {
             let mut args = vec!["add", "--no-cache"];
             args.extend(report.installed.iter().map(|s| s.as_str()));
-            ca.apk(&ch, &args)?;
+            ca.run(&ch, "apk", &args)?;
         }
         Ok(report)
     }
@@ -359,50 +360,17 @@ impl OsAdapter for Alpine {
         let kernel = out.join("vmlinuz");
         let initrd = out.join("initrd.img");
         fs::copy(&kernel_src, &kernel)?;
-        unpack_zboot(ctx, arch, &kernel)?;
+        common::unpack_zboot(ctx, arch, &kernel)?;
         fs::copy(&initrd_src, &initrd)?;
         BootArtifacts::from_rootfs(rootfs, arch, kernel, initrd)
     }
 
     fn live_cmdline(&self, arch: Arch, media_dir: &str, persistence: Persistence) -> String {
-        let mut c = format!(
-            "janus.media=/{media_dir} console=tty0 console={}",
-            arch.serial_console()
-        );
-        match persistence {
-            Persistence::DataOnly => c.push_str(&format!(" janus.persist={SHARED_LABEL}")),
-            Persistence::Full => c.push_str(&format!(
-                " janus.persist={SHARED_LABEL},persist-{}",
-                arch.deb()
-            )),
-            Persistence::None | Persistence::Installed => {}
-        }
-        c
+        common::janus_live_cmdline(arch, media_dir, persistence, &[])
     }
 
     fn persistence_volumes(&self, persistence: Persistence, archs: &[Arch]) -> Vec<PersistVolume> {
-        let shared = PersistVolume {
-            label: SHARED_LABEL.into(),
-            arch: None,
-            conf_name: "persistence.conf".into(),
-            conf: "/home\n".into(),
-        };
-        match persistence {
-            Persistence::None | Persistence::Installed => vec![],
-            Persistence::DataOnly => vec![shared],
-            Persistence::Full => {
-                let mut v = vec![shared];
-                for &a in archs {
-                    v.push(PersistVolume {
-                        label: format!("persist-{}", a.deb()),
-                        arch: Some(a),
-                        conf_name: "persistence.conf".into(),
-                        conf: "/etc union\n/usr union\n/var union\n/opt union\n".into(),
-                    });
-                }
-                v
-            }
-        }
+        common::persistence_volumes(persistence, archs)
     }
 }
 
@@ -420,87 +388,6 @@ fn first_with_prefix(dir: &Path, prefix: &str) -> Result<PathBuf> {
     found
         .pop()
         .with_context(|| format!("no {prefix}* in {}", dir.display()))
-}
-
-/// Marker at offset 4 of a Linux EFI "zboot" kernel: a PE stub whose payload is the real kernel, compressed.
-const ZBOOT_MAGIC: &[u8; 4] = b"zimg";
-/// Offset of the `ARM\x64` magic inside an uncompressed arm64 kernel image (other architectures use other magics).
-const ARM64_IMAGE_MAGIC_AT: usize = 56;
-
-/// Where the compressed payload of a zboot kernel sits and how it is compressed.
-#[derive(Debug, PartialEq, Eq)]
-struct Zboot {
-    offset: usize,
-    size: usize,
-    compression: String,
-}
-
-/// Read the zboot header of `image` (offset and size of the payload as little-endian u32s at 8 and 12,
-/// the compression name at 24), or `None` when `image` is not a zboot kernel or its header is inconsistent.
-fn zboot_header(image: &[u8]) -> Option<Zboot> {
-    if image.len() < 56 || &image[..2] != b"MZ" || &image[4..8] != ZBOOT_MAGIC {
-        return None;
-    }
-    let word =
-        |at: usize| u32::from_le_bytes(image[at..at + 4].try_into().expect("4 bytes")) as usize;
-    let (offset, size) = (word(8), word(12));
-    if offset.checked_add(size)? > image.len() {
-        return None;
-    }
-    let name = &image[24..56];
-    let end = name.iter().position(|&b| b == 0).unwrap_or(name.len());
-    Some(Zboot {
-        offset,
-        size,
-        compression: String::from_utf8_lossy(&name[..end]).into_owned(),
-    })
-}
-
-/// Replace a zboot kernel at `kernel` with the plain image inside it.
-///
-/// Alpine's arm64 kernel is a zboot image, which GRUB's EFI loader cannot start (it reports `cannot load image`),
-/// while the uncompressed image is the format it loads. A kernel that is not zboot is left as it is.
-fn unpack_zboot(ctx: &Ctx, arch: Arch, kernel: &Path) -> Result<()> {
-    let image = fs::read(kernel)?;
-    let Some(z) = zboot_header(&image) else {
-        return Ok(());
-    };
-    let tool = match z.compression.as_str() {
-        "gzip" => "gzip -dc",
-        "zstd" => "zstd -dc",
-        "xz" => "xz -dc",
-        "lzma" => "xz --format=lzma -dc",
-        other => bail!(
-            "zboot kernel {} uses unsupported compression {other:?}",
-            kernel.display()
-        ),
-    };
-    let payload = kernel.with_extension("zboot");
-    fs::write(&payload, &image[z.offset..z.offset + z.size])?;
-    let plain = kernel.with_extension("plain");
-    ctx.runner.run(
-        ctx.rep,
-        &Cmd::new("sh")
-            .args(["-c", &format!("{tool} \"$1\" > \"$2\""), "sh"])
-            .path(&payload)
-            .path(&plain),
-    )?;
-    let out = fs::read(&plain)?;
-    // An arm64 image carries its own magic; for the other architectures the check is that the result is
-    // a non-empty image and not itself another zboot wrapper.
-    let valid = match arch {
-        Arch::Arm64 => out.get(ARM64_IMAGE_MAGIC_AT..ARM64_IMAGE_MAGIC_AT + 4) == Some(b"ARM\x64"),
-        _ => !out.is_empty() && zboot_header(&out).is_none(),
-    };
-    if !valid {
-        bail!(
-            "{} did not unpack to a {arch} kernel image",
-            kernel.display()
-        );
-    }
-    fs::rename(&plain, kernel)?;
-    fs::remove_file(&payload)?;
-    Ok(())
 }
 
 /// Prints the same markers as the Debian self-test, using only busybox tools.
@@ -526,82 +413,11 @@ sync
 } > /dev/console 2>&1
 "#;
 
-/// The host's CA bundle (named by `SSL_CERT_FILE`) copied into a root for the duration
-/// of a step, then removed, so no host CA ends up in the image. apk honours that
-/// variable but not a bundle dropped into /etc/ssl, hence it is passed by name.
-struct HostCa(Option<PathBuf>);
-
-impl HostCa {
-    const IN_ROOT: &'static str = "/tmp/janus-host-ca.crt";
-
-    fn lend(rootfs: &Path) -> Self {
-        let Some(src) = std::env::var_os("SSL_CERT_FILE")
-            .map(PathBuf::from)
-            .filter(|p| p.is_file())
-        else {
-            return HostCa(None);
-        };
-        let dest = rootfs.join(Self::IN_ROOT.trim_start_matches('/'));
-        let placed = dest
-            .parent()
-            .map(|d| fs::create_dir_all(d).is_ok())
-            .unwrap_or(false)
-            && fs::copy(&src, &dest).is_ok();
-        HostCa(placed.then_some(dest))
-    }
-
-    /// Run `apk` in the chroot, with the borrowed bundle when there is one.
-    fn apk(&self, ch: &Chroot, args: &[&str]) -> Result<()> {
-        if self.0.is_none() {
-            return ch.run("apk", args);
-        }
-        let var = format!("SSL_CERT_FILE={}", Self::IN_ROOT);
-        let mut all = vec![var.as_str(), "apk"];
-        all.extend_from_slice(args);
-        ch.run("env", &all)
-    }
-}
-
-impl Drop for HostCa {
-    fn drop(&mut self) {
-        if let Some(p) = &self.0 {
-            let _ = fs::remove_file(p);
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     const INDEX: &str = "C:abc\nP:alpine-base\nV:3.25.0-r0\nA:x86_64\n\nC:def\nP:apk-tools-static\nV:3.0.12-r0\nA:x86_64\n\nC:ghi\nP:apk-tools\nV:3.0.12-r0\n";
-
-    #[test]
-    fn reads_a_zboot_header_and_ignores_other_kernels() {
-        let mut img = vec![0u8; 200];
-        img[..2].copy_from_slice(b"MZ");
-        img[4..8].copy_from_slice(b"zimg");
-        img[8..12].copy_from_slice(&64u32.to_le_bytes());
-        img[12..16].copy_from_slice(&100u32.to_le_bytes());
-        img[24..28].copy_from_slice(b"gzip");
-        assert_eq!(
-            zboot_header(&img),
-            Some(Zboot {
-                offset: 64,
-                size: 100,
-                compression: "gzip".into()
-            })
-        );
-        // The payload must lie inside the file.
-        img[12..16].copy_from_slice(&1000u32.to_le_bytes());
-        assert_eq!(zboot_header(&img), None);
-        // A plain image, an x86 bzImage and a short file are not zboot.
-        let mut plain = vec![0u8; 200];
-        plain[..2].copy_from_slice(b"MZ");
-        assert_eq!(zboot_header(&plain), None);
-        assert_eq!(zboot_header(b"MZ"), None);
-        assert_eq!(zboot_header(&[0u8; 200]), None);
-    }
 
     #[test]
     fn finds_exact_package_versions() {
@@ -655,10 +471,11 @@ mod tests {
 
     #[test]
     fn init_script_is_valid_posix_sh_and_handles_each_mode() {
+        let script = render_init_script();
         let dir = std::env::temp_dir().join(format!("janus-init-check-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join("init");
-        std::fs::write(&p, INIT_SCRIPT).unwrap();
+        std::fs::write(&p, &script).unwrap();
         let ok = std::process::Command::new("sh")
             .arg("-n")
             .arg(&p)
@@ -675,9 +492,9 @@ mod tests {
             "union",
             "persistence.conf",
         ] {
-            assert!(INIT_SCRIPT.contains(needle), "init script lacks {needle}");
+            assert!(script.contains(needle), "init script lacks {needle}");
         }
-        assert!(!INIT_SCRIPT.contains("[["), "bashism in an ash script");
+        assert!(!script.contains("[["), "bashism in an ash script");
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! Concrete OS adapters.
 
 pub mod alpine;
+pub mod common;
 pub mod debian;
 
 use crate::adapter::OsAdapter;

@@ -28,7 +28,8 @@ pub struct BootArtifacts {
 }
 
 impl BootArtifacts {
-    /// Locate the GRUB module directories a prepared `rootfs` must hold for `arch`.
+    /// Locate the GRUB module directories a prepared `rootfs` must hold for `arch`
+    /// under `/usr/lib/grub`.
     ///
     /// Fails when the EFI modules, or the `i386-pc` modules for a BIOS-capable architecture, are missing.
     pub fn from_rootfs(
@@ -37,8 +38,22 @@ impl BootArtifacts {
         kernel: PathBuf,
         initrd: PathBuf,
     ) -> Result<Self> {
+        Self::from_rootfs_in(rootfs, arch, "usr/lib/grub", kernel, initrd)
+    }
+
+    /// Locate the GRUB module directories under `grub_dir` (relative to `rootfs`,
+    /// e.g. `"usr/lib/grub"` or `"usr/share/grub2"`).
+    ///
+    /// Fails when the EFI modules, or the `i386-pc` modules for a BIOS-capable architecture, are missing.
+    pub fn from_rootfs_in(
+        rootfs: &Path,
+        arch: Arch,
+        grub_dir: &str,
+        kernel: PathBuf,
+        initrd: PathBuf,
+    ) -> Result<Self> {
         let find = |platform: &str| -> Result<PathBuf> {
-            let dir = rootfs.join("usr/lib/grub").join(platform);
+            let dir = rootfs.join(grub_dir).join(platform);
             anyhow::ensure!(
                 dir.is_dir(),
                 "GRUB modules for {platform} missing at {}",
