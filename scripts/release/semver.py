@@ -85,6 +85,17 @@ def notes(version, commits):
         for sha, _, scope, desc in group:
             lines.append(f"- {f'**{scope}:** ' if scope else ''}{desc} ({sha})")
         lines.append("")
+    lines += [
+        "### Prebuilt ISOs",
+        "",
+        "Unofficial multi-architecture live ISOs built by Janus (not affiliated with or endorsed by the upstream projects), with SHA-256 checksums in `SHA256SUMS`:",
+        "",
+        "- `janus-alpine.iso` — Alpine Linux (`amd64`, `arm64`, `armhf`, `i386`, `riscv64`, `loongarch64`)",
+        "- `janus-debian.iso` — Debian (`amd64`, `arm64`, `armhf`, `i386`)",
+        "- `janus-ubuntu.iso` — Ubuntu (`amd64`, `arm64`, `armhf`, `riscv64`)",
+        "- `janus-fedora.iso` — Fedora (`amd64`, `arm64`)",
+        "",
+    ]
     return "\n".join(lines).rstrip() + "\n"
 
 

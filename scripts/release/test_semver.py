@@ -39,6 +39,12 @@ class Notes(unittest.TestCase):
         self.assertIn("- **iso:** add bios (b2)", text)
         self.assertIn("## 0.2.0", text)
 
+    def test_includes_prebuilt_isos(self):
+        text = semver.notes("0.5.0", [("a1", "feat", None, "add multi-iso releases")])
+        self.assertIn("### Prebuilt ISOs", text)
+        for iso in ("janus-alpine.iso", "janus-debian.iso", "janus-ubuntu.iso", "janus-fedora.iso"):
+            self.assertIn(iso, text)
+
 
 if __name__ == "__main__":
     unittest.main()

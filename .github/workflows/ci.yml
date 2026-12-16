@@ -289,12 +289,34 @@ jobs:
           name: dist-${{ matrix.target }}
           path: dist/*
 
-  # The prebuilt ISO holds every architecture. Files all of them hold identically are stored once, which keeps it under the 2 GiB GitHub allows a release asset.
-  # Anyone wanting several architectures on one medium builds it with `janus build --arch a,b`.
+  # Each prebuilt ISO holds the distribution's published architectures. Files all of them hold identically are stored once, keeping every ISO under the 2 GiB GitHub allows a release asset.
+  # Anyone wanting another selection or kernel builds it with `janus build --distro ... --arch a,b`.
   isos:
     needs: plan
     if: needs.plan.outputs.released == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - distro: alpine
+            archs: amd64,arm64,armhf,i386,riscv64,loongarch64
+            kernel: linux-lts
+            extra_tools: ""
+          - distro: debian
+            archs: amd64,arm64,armhf,i386
+            kernel: ""
+            extra_tools: "debootstrap debian-archive-keyring"
+          # linux-image-virtual installs the generic kernel and core modules without the ~475 MiB linux-firmware / linux-modules-extra packages, keeping the 4-arch ISO comfortably below GitHub's 2 GiB per-asset cap.
+          - distro: ubuntu
+            archs: amd64,arm64,armhf,riscv64
+            kernel: linux-image-virtual
+            extra_tools: "debootstrap"
+          - distro: fedora
+            archs: amd64,arm64
+            kernel: ""
+            extra_tools: "zstd"
     env:
       VERSION: ${{ needs.plan.outputs.version }}
     steps:
@@ -305,7 +327,7 @@ jobs:
       - name: Host tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends xorriso mtools dosfstools squashfs-tools e2fsprogs grub-pc-bin grub-efi-amd64-bin grub-common qemu-user
+          sudo apt-get install -y --no-install-recommends xorriso mtools dosfstools squashfs-tools e2fsprogs grub-pc-bin grub-efi-amd64-bin grub-common qemu-user ${{ matrix.extra_tools }}
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.13'
@@ -316,15 +338,16 @@ jobs:
           # Every architecture's system is unpacked at once; the runner's /mnt volume has the room.
           sudo mkdir -p /mnt/janus-work && sudo chown "$USER" /mnt/janus-work
           mkdir -p dist
-          sudo ./target/release/janus build --distro alpine --kernel-package linux-lts --arch amd64,arm64,armhf,i386,riscv64,loongarch64 --iso dist/janus-alpine.iso --workdir /mnt/janus-work
+          kernel="${{ matrix.kernel }}"
+          sudo ./target/release/janus build --distro "${{ matrix.distro }}" ${kernel:+--kernel-package "$kernel"} --arch "${{ matrix.archs }}" --iso "dist/janus-${{ matrix.distro }}.iso" --workdir /mnt/janus-work
           sudo chown -R "$USER" dist
           ls -l dist
-          size=$(stat -c %s dist/janus-alpine.iso)
+          size=$(stat -c %s "dist/janus-${{ matrix.distro }}.iso")
           limit=$((2 * 1024 * 1024 * 1024))
           if [ "$size" -ge "$limit" ]; then echo "::error::the ISO is $size bytes, over GitHub's per-asset limit of $limit"; exit 1; fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: dist-iso
+          name: dist-iso-${{ matrix.distro }}
           path: dist/*
           compression-level: 0
 
@@ -366,7 +389,7 @@ jobs:
         name: Commit the release
         run: |
           mkdir -p dist
-          find artefacts -type f ! -name notes.md ! -name '*.wixpdb' -exec cp {} dist/ \;
+          find artefacts -type f ! -name notes.md ! -name '*.wixpdb' -exec mv {} dist/ \;
           cp scripts/release/install.sh scripts/release/install.ps1 dist/
           (cd dist && sha256sum * > ../SHA256SUMS && mv ../SHA256SUMS .)
           python3 scripts/release/set-version.py "$VERSION"
