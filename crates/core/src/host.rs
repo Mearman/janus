@@ -5,12 +5,32 @@ use crate::event::Reporter;
 use crate::runner::{Cmd, Runner};
 use anyhow::{bail, Result};
 use std::path::Path;
+use std::sync::Mutex;
+
+static BINFMT_LOCK: Mutex<()> = Mutex::new(());
 
 pub fn host_arch() -> Option<Arch> {
     Arch::ALL
         .iter()
         .copied()
         .find(|a| a.info().rust_arch == std::env::consts::ARCH)
+}
+
+fn native_arch_compatible(host: Option<Arch>, target: Arch, ia32_supported: bool) -> bool {
+    match (host, target) {
+        (Some(h), t) if h == t => true,
+        (Some(Arch::Amd64), Arch::I386) => ia32_supported,
+        _ => false,
+    }
+}
+
+fn host_supports_ia32() -> bool {
+    if !Path::new("/proc/sys/abi/vsyscall32").exists() {
+        return false;
+    }
+    std::fs::read_to_string("/proc/cmdline")
+        .map(|s| !s.split_whitespace().any(|tok| tok == "ia32_emulation=0"))
+        .unwrap_or(true)
 }
 
 pub fn which(tool: &str) -> bool {
@@ -45,9 +65,10 @@ pub fn missing_tools(tools: &[&str]) -> Vec<String> {
 
 /// Make sure binaries of `arch` can run on this host (native or via qemu-user).
 pub fn ensure_emulation(runner: &dyn Runner, rep: &dyn Reporter, arch: Arch) -> Result<()> {
-    if host_arch() == Some(arch) {
+    if native_arch_compatible(host_arch(), arch, host_supports_ia32()) {
         return Ok(());
     }
+    let _guard = BINFMT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let info = &arch.info().binfmt;
     let name = info.name;
     // An entry registered by the distribution is used as it is; only registering our own needs an interpreter.
@@ -89,4 +110,40 @@ pub fn ensure_emulation(runner: &dyn Runner, rep: &dyn Reporter, arch: Arch) -> 
         bail!("could not register a binfmt handler for {arch}");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn native_arch_compatibility_rules() {
+        assert!(native_arch_compatible(
+            Some(Arch::Amd64),
+            Arch::Amd64,
+            false
+        ));
+        assert!(native_arch_compatible(
+            Some(Arch::Arm64),
+            Arch::Arm64,
+            false
+        ));
+        assert!(native_arch_compatible(Some(Arch::Amd64), Arch::I386, true));
+        assert!(!native_arch_compatible(
+            Some(Arch::Amd64),
+            Arch::I386,
+            false
+        ));
+        assert!(!native_arch_compatible(
+            Some(Arch::Arm64),
+            Arch::Armhf,
+            true
+        ));
+        assert!(!native_arch_compatible(
+            Some(Arch::Amd64),
+            Arch::Arm64,
+            true
+        ));
+        assert!(!native_arch_compatible(None, Arch::Amd64, true));
+    }
 }
