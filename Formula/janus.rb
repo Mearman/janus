@@ -1,28 +1,28 @@
 class Janus < Formula
   desc "Build one bootable medium that boots machines of several CPU architectures"
   homepage "https://github.com/Mearman/janus"
-  version "0.3.3"
+  version "0.4.0"
   license any_of: ["MIT", "Apache-2.0"]
 
   on_macos do
     on_intel do
-      url "https://github.com/Mearman/janus/releases/download/v0.3.3/janus-x86_64-apple-darwin.tar.gz"
-      sha256 "1f1be56ac11b69f8cdeed1a2c71f6ddfdd2006e1b08ac1e530cfa3bd443ca456"
+      url "https://github.com/Mearman/janus/releases/download/v0.4.0/janus-x86_64-apple-darwin.tar.gz"
+      sha256 "26e17315a8a653282704895d8a087afabfcfa8ab5c39bba8ae27349b96aa84f9"
     end
     on_arm do
-      url "https://github.com/Mearman/janus/releases/download/v0.3.3/janus-aarch64-apple-darwin.tar.gz"
-      sha256 "0189e80f10d91c5af778b9b9a065f3a981c12060cc305fc2efc2b00686c729d5"
+      url "https://github.com/Mearman/janus/releases/download/v0.4.0/janus-aarch64-apple-darwin.tar.gz"
+      sha256 "e386a88b3b8c82f1d16b16a59e9e48d8028cbe7952fd3b616f8e55b665330009"
     end
   end
 
   on_linux do
     on_intel do
-      url "https://github.com/Mearman/janus/releases/download/v0.3.3/janus-x86_64-unknown-linux-gnu.tar.gz"
-      sha256 "e72a43f341c4f9e59668969fb8409232d5c9bc2abaeea9272756efff21ee6c84"
+      url "https://github.com/Mearman/janus/releases/download/v0.4.0/janus-x86_64-unknown-linux-gnu.tar.gz"
+      sha256 "7f89ca4da1f4278fa853c3cd7c8ff5ea8ed783ed2dc1708251f95f9e96ef414b"
     end
     on_arm do
-      url "https://github.com/Mearman/janus/releases/download/v0.3.3/janus-aarch64-unknown-linux-gnu.tar.gz"
-      sha256 "1496ad9958d9586b8a1a560256c3f6211bc5e319be7d61df251fe85f0e2e44a0"
+      url "https://github.com/Mearman/janus/releases/download/v0.4.0/janus-aarch64-unknown-linux-gnu.tar.gz"
+      sha256 "68ddbfd10e82d46ed9e8eb2ca3d61be04eedf94747ec0b0763b51ec388dbdc55"
     end
   end
 
