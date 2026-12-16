@@ -36,9 +36,16 @@ enum Cmd {
     /// Add persistence partitions after a hybrid ISO written to a drive or file.
     PersistAdd(PersistAddArgs),
     /// Check that the host has what building needs.
-    Doctor,
+    Doctor(DoctorArgs),
     /// List supported distributions.
     Adapters,
+}
+
+#[derive(Args)]
+struct DoctorArgs {
+    /// Check tools for a single distribution only.
+    #[arg(long)]
+    distro: Option<String>,
 }
 
 #[derive(Args)]
@@ -210,7 +217,7 @@ fn run() -> Result<()> {
             }
             Ok(())
         }
-        Cmd::Doctor => doctor(),
+        Cmd::Doctor(a) => doctor(a),
         Cmd::Build(a) => build(cli.verbose, *a),
         Cmd::TestBoot(a) => test_boot(cli.verbose, a),
         Cmd::Persist(a) => persist_cmd(cli.verbose, a),
@@ -234,20 +241,87 @@ fn reporter(verbose: bool, log: Option<PathBuf>) -> Result<CliReporter> {
     })
 }
 
-fn doctor() -> Result<()> {
-    let mut bad = false;
-    println!("common tools:");
-    for t in host::ISO_TOOLS {
-        let ok = host::which(t);
-        println!("{} {t}", if ok { "ok     " } else { "MISSING" });
-        bad |= !ok;
+struct DoctorAdapter {
+    id: String,
+    tools: Vec<(String, bool)>,
+    ready: bool,
+}
+
+struct DoctorReport {
+    common: Vec<(String, bool)>,
+    adapters: Vec<DoctorAdapter>,
+    missing_common: bool,
+    usable_adapters: usize,
+}
+
+impl DoctorReport {
+    fn ensure_ok(&self, distro: Option<&str>) -> Result<()> {
+        if self.missing_common {
+            bail!("some required tools are missing");
+        }
+        if let Some(id) = distro {
+            if self.usable_adapters == 0 {
+                bail!("missing required tools for {id}");
+            }
+        } else if self.usable_adapters == 0 {
+            bail!("no distribution adapters have all required host tools");
+        }
+        Ok(())
     }
-    for id in janus_core::adapters::ids() {
+}
+
+fn doctor_check(distro: Option<&str>, has_tool: impl Fn(&str) -> bool) -> Result<DoctorReport> {
+    if let Some(id) = distro {
+        janus_core::adapters::get(id)?;
+    }
+    let common: Vec<(String, bool)> = host::ISO_TOOLS
+        .iter()
+        .map(|&t| (t.to_string(), has_tool(t)))
+        .collect();
+    let missing_common = common.iter().any(|(_, ok)| !ok);
+    let ids: Vec<&str> = match distro {
+        Some(id) => vec![id],
+        None => janus_core::adapters::ids().to_vec(),
+    };
+    let mut adapters = Vec::with_capacity(ids.len());
+    for id in ids {
         let a = janus_core::adapters::get(id)?;
-        for t in a.required_tools() {
-            let ok = host::which(t);
-            println!("{} {t}  (for {id})", if ok { "ok     " } else { "MISSING" });
-            bad |= !ok;
+        let tools: Vec<(String, bool)> = a
+            .required_tools()
+            .iter()
+            .map(|&t| (t.to_string(), has_tool(t)))
+            .collect();
+        let ready = tools.iter().all(|(_, ok)| *ok);
+        adapters.push(DoctorAdapter {
+            id: id.to_string(),
+            tools,
+            ready,
+        });
+    }
+    let usable_adapters = adapters.iter().filter(|a| a.ready).count();
+    Ok(DoctorReport {
+        common,
+        adapters,
+        missing_common,
+        usable_adapters,
+    })
+}
+
+fn doctor(args: DoctorArgs) -> Result<()> {
+    let report = doctor_check(args.distro.as_deref(), host::which)?;
+    println!("common tools:");
+    for (t, ok) in &report.common {
+        println!("{} {t}", if *ok { "ok     " } else { "MISSING" });
+    }
+    for a in &report.adapters {
+        let status = if a.ready { "ready" } else { "unavailable" };
+        println!("distro {} ({status}):", a.id);
+        for (t, ok) in &a.tools {
+            println!(
+                "{} {t}  (for {})",
+                if *ok { "ok     " } else { "MISSING" },
+                a.id
+            );
         }
     }
     for arch in Arch::ALL {
@@ -263,10 +337,7 @@ fn doctor() -> Result<()> {
             std::env::consts::ARCH
         ),
     }
-    if bad {
-        bail!("some required tools are missing");
-    }
-    Ok(())
+    report.ensure_ok(args.distro.as_deref())
 }
 
 fn build(verbose: bool, a: BuildArgs) -> Result<()> {
@@ -414,4 +485,45 @@ fn persist_add(verbose: bool, a: PersistAddArgs) -> Result<()> {
         janus_core::hybrid::add_persistence(&ctx, adapter.as_ref(), &a.target, a.grow_to_mib)?;
     println!("added partitions: {}", names.join(", "));
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn doctor_fails_when_common_iso_tool_is_missing() {
+        let rep = doctor_check(None, |t| t != "xorriso").unwrap();
+        assert!(rep.missing_common);
+        assert!(rep.ensure_ok(None).is_err());
+    }
+
+    #[test]
+    fn doctor_succeeds_when_unused_adapter_tool_is_missing() {
+        // Without debootstrap, ubuntu/debian are unavailable, while alpine stays ready.
+        let rep = doctor_check(None, |t| t != "debootstrap").unwrap();
+        assert!(!rep.missing_common);
+        assert!(rep.usable_adapters >= 1);
+        assert!(rep.ensure_ok(None).is_ok());
+    }
+
+    #[test]
+    fn doctor_with_distro_fails_when_that_distro_tool_is_missing() {
+        let rep = doctor_check(Some("ubuntu"), |t| t != "debootstrap").unwrap();
+        assert_eq!(rep.usable_adapters, 0);
+        assert!(rep.ensure_ok(Some("ubuntu")).is_err());
+    }
+
+    #[test]
+    fn doctor_rejects_unknown_distro() {
+        assert!(doctor_check(Some("no-such-distro"), |_| true).is_err());
+    }
+
+    #[test]
+    fn doctor_fails_when_zero_adapters_are_usable() {
+        let rep = doctor_check(None, |t| host::ISO_TOOLS.contains(&t)).unwrap();
+        assert!(!rep.missing_common);
+        assert_eq!(rep.usable_adapters, 0);
+        assert!(rep.ensure_ok(None).is_err());
+    }
 }
