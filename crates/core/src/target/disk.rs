@@ -16,8 +16,8 @@ use super::common::{
 };
 use crate::adapter::{self, Ctx, OsAdapter, PersistVolume};
 use crate::device;
-use crate::event::Event;
-use crate::runner::Cmd;
+use crate::event::{Event, Reporter};
+use crate::runner::{Cmd, Runner};
 use crate::spec::{Output, Persistence};
 use anyhow::{bail, Context, Result};
 use std::fs;
@@ -350,6 +350,83 @@ const BIOS_SETUP_PATHS: &[&str] = &[
     "/usr/sbin/grub2-bios-setup",
 ];
 
+fn mount_source_for_path<'a>(path: &Path, mounts: &'a str) -> Option<&'a str> {
+    let mut best: Option<(usize, &'a str)> = None;
+    for line in mounts.lines() {
+        let mut cols = line.split_whitespace();
+        let Some(source) = cols.next() else {
+            continue;
+        };
+        let Some(target) = cols.next() else {
+            continue;
+        };
+        let unescaped = target.replace("\\040", " ");
+        let target_path = Path::new(&unescaped);
+        if (path == target_path || path.starts_with(target_path))
+            && best.is_none_or(|(len, _)| unescaped.len() >= len)
+        {
+            best = Some((unescaped.len(), source));
+        }
+    }
+    best.map(|(_, src)| src)
+}
+
+fn needs_block_backed_dir(dir: &Path) -> bool {
+    let canon = fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    let Ok(mounts) = fs::read_to_string("/proc/mounts") else {
+        return false;
+    };
+    mount_source_for_path(&canon, &mounts).is_some_and(|src| !src.starts_with('/'))
+}
+
+struct LoopExt4Mount<'a> {
+    runner: &'a dyn Runner,
+    rep: &'a dyn Reporter,
+    mnt: PathBuf,
+    img: PathBuf,
+}
+
+impl<'a> LoopExt4Mount<'a> {
+    fn create(ctx: &'a Ctx, parent: &Path) -> Result<Self> {
+        let img = parent.join("setup-fs.img");
+        let mnt = parent.join("setup-mnt");
+        let _ = fs::remove_file(&img);
+        fs::File::create(&img)?.set_len(4 * MIB)?;
+        ctx.runner.run(
+            ctx.rep,
+            &Cmd::new("mkfs.ext4").args(["-q", "-F"]).path(&img),
+        )?;
+        fs::create_dir_all(&mnt)?;
+        ctx.runner.run(
+            ctx.rep,
+            &Cmd::new("mount").args(["-o", "loop"]).path(&img).path(&mnt),
+        )?;
+        Ok(Self {
+            runner: ctx.runner,
+            rep: ctx.rep,
+            mnt,
+            img,
+        })
+    }
+}
+
+impl Drop for LoopExt4Mount<'_> {
+    fn drop(&mut self) {
+        if self
+            .runner
+            .run(self.rep, &Cmd::new("umount").path(&self.mnt).cleanup())
+            .is_err()
+        {
+            let _ = self.runner.run(
+                self.rep,
+                &Cmd::new("umount").arg("-l").path(&self.mnt).cleanup(),
+            );
+        }
+        let _ = fs::remove_file(&self.img);
+        let _ = fs::remove_dir(&self.mnt);
+    }
+}
+
 /// Write GRUB's boot sector and core image onto `dest` (a disk image or device whose partition table has a BIOS boot partition).
 fn install_bios_boot(ctx: &Ctx, bios: &BiosBoot, dest: &Path) -> Result<()> {
     let setup = BIOS_SETUP_PATHS
@@ -359,20 +436,28 @@ fn install_bios_boot(ctx: &Ctx, bios: &BiosBoot, dest: &Path) -> Result<()> {
         .context(
             "grub-bios-setup not found: install grub-pc-bin (Debian, Ubuntu) or grub2-pc (Fedora)",
         )?;
-    // grub-bios-setup reads boot.img and core.img from one directory.
-    let dir = bios
-        .core
-        .parent()
-        .context("core image has no directory")?
-        .join("setup");
+    // grub-bios-setup reads boot.img and core.img from one directory and fails if that
+    // directory sits on a non-device mount such as overlayfs or tmpfs.
+    let parent = bios.core.parent().context("core image has no directory")?;
+    let dir = parent.join("setup");
     fs::create_dir_all(&dir)?;
-    fs::copy(bios.modules.join("boot.img"), dir.join("boot.img"))?;
-    fs::copy(&bios.core, dir.join("core.img"))?;
+    let _scratch;
+    let setup_dir = if needs_block_backed_dir(&dir) {
+        let m = LoopExt4Mount::create(ctx, parent)?;
+        let path = m.mnt.clone();
+        _scratch = Some(m);
+        path
+    } else {
+        _scratch = None;
+        dir
+    };
+    fs::copy(bios.modules.join("boot.img"), setup_dir.join("boot.img"))?;
+    fs::copy(&bios.core, setup_dir.join("core.img"))?;
     ctx.runner.run(
         ctx.rep,
         &Cmd::new(setup.to_string_lossy())
             .arg("--directory")
-            .path(&dir)
+            .path(&setup_dir)
             .args(["--skip-fs-probe", "--force", "--allow-floppy"])
             .path(dest),
     )
@@ -445,6 +530,46 @@ mod tests {
     fn ext4_size_has_headroom() {
         assert!(ext4_size_mib(100 * MIB) > 115);
         assert!(ext4_size_mib(0) >= 48);
+    }
+
+    #[test]
+    fn mount_source_detects_overlay_and_tmpfs_vs_block_devices() {
+        let mounts = "\
+proc /proc proc rw 0 0
+/dev/vda / ext4 rw 0 0
+overlay / overlay rw 0 0
+tmpfs /tmp tmpfs rw 0 0
+/dev/mapper/root /mnt/real ext4 rw 0 0
+";
+        assert_eq!(
+            mount_source_for_path(Path::new("/work/bios"), mounts),
+            Some("overlay")
+        );
+        assert_eq!(
+            mount_source_for_path(Path::new("/tmp/janus-work/disk/bios/setup"), mounts),
+            Some("tmpfs")
+        );
+        assert_eq!(
+            mount_source_for_path(Path::new("/tmp2/work"), mounts),
+            Some("overlay")
+        );
+        assert_eq!(
+            mount_source_for_path(Path::new("/mnt/real/janus"), mounts),
+            Some("/dev/mapper/root")
+        );
+
+        let disk_root_mounts = "\
+/dev/vda / ext4 rw 0 0
+tmpfs /tmp tmpfs rw 0 0
+";
+        assert_eq!(
+            mount_source_for_path(Path::new("/tmp2/work"), disk_root_mounts),
+            Some("/dev/vda")
+        );
+        assert_eq!(
+            mount_source_for_path(Path::new("/tmp/work"), disk_root_mounts),
+            Some("tmpfs")
+        );
     }
 
     #[cfg(unix)]
