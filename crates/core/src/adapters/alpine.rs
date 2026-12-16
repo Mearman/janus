@@ -198,6 +198,9 @@ impl OsAdapter for Alpine {
             dest.join("etc/apk/repositories"),
             format!("{repo}/main\n{repo}/community\n"),
         )?;
+        // Alpine v3.25's grub trigger invokes update-grub/grub-probe, which fails in an
+        // offline rootfs or live overlay; Janus generates its own GRUB config in layout.rs.
+        fs::write(dest.join("etc/update-grub.conf"), "disable_trigger=1\n")?;
 
         let kernel = self.kernel(ctx);
         let grub = "grub-efi".to_string();
