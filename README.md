@@ -6,8 +6,8 @@ with optional persistence that is shared across architectures.
 
 | architecture | `--arch` | EFI loader | verified under QEMU on |
 |---|---|---|---|
-| x86-64 | `amd64` | `BOOTX64.EFI` | Ubuntu, Alpine |
-| ARM64 | `arm64` | `BOOTAA64.EFI` | Ubuntu, Alpine |
+| x86-64 | `amd64` | `BOOTX64.EFI` | Ubuntu, Alpine, Fedora |
+| ARM64 | `arm64` | `BOOTAA64.EFI` | Ubuntu, Alpine, Fedora |
 | 32-bit ARM | `armhf` | `BOOTARM.EFI` | Ubuntu |
 | 32-bit x86 | `i386` | `BOOTIA32.EFI` | Alpine |
 | RISC-V 64 | `riscv64` | `BOOTRISCV64.EFI` | Ubuntu |
@@ -15,7 +15,8 @@ with optional persistence that is shared across architectures.
 
 Media boot under UEFI on every architecture. The two x86 architectures (`amd64` and `i386`) also boot under legacy BIOS from the same ISO, raw image or drive: GRUB picks the 64-bit system when the CPU has long mode and the 32-bit one otherwise. arm64, armhf, riscv64 and loongarch64 have no BIOS firmware, so they are UEFI only. Any subset can share one medium (`--arch amd64,riscv64`). Which distro
 publishes which architecture differs: Ubuntu has no i386 or loongarch64 system,
-Debian bookworm has no riscv64, and Alpine's loongarch64 kernel is `linux-lts`. The two-architecture suite (`scripts/e2e.sh all`, amd64 and arm64) passes on Debian bookworm as well as Ubuntu and Alpine; arm64 is booted under a Cortex-A72 model because Debian 12's 6.1 kernel hangs under QEMU's `max` model.
+Debian bookworm has no riscv64, Alpine's loongarch64 kernel is `linux-lts`, and
+Fedora publishes `amd64` and `arm64` only. The two-architecture suite (`scripts/e2e.sh all`, amd64 and arm64) passes on Debian bookworm, Ubuntu, Alpine and Fedora 45 (with `scripts/e2e-shared.sh` also passing on Fedora for `amd64,arm64` under UEFI and `amd64` BIOS); arm64 on Debian bookworm is booted under a Cortex-A72 model because its 6.1 kernel hangs under QEMU's `max` model.
 A build for an architecture the chosen distro does not publish fails before any
 work starts.
 
@@ -30,7 +31,7 @@ janus build --device /dev/sdX --yes-erase /dev/sdX --persistence installed
 janus persist-add --target usb.img --persistence data-only   # add a data partition to a written ISO
 janus build --iso out.iso --arch amd64,riscv64    # choose architectures
 janus test-boot --iso out.iso --arch arm64         # boot under QEMU with that architecture's firmware
-janus doctor                                       # check host tools
+janus doctor [--distro <id>]                       # check host tools (all or one distribution)
 ```
 
 ## Install
@@ -84,7 +85,7 @@ names) lives in one table in `crates/core/src/arch.rs`. Adding an architecture
 means adding a variant and a table entry, plus any name mappings in the
 adapters; the compose, layout and target code does not change.
 
-Distributions are adapters (`ubuntu`, `debian`, `alpine`). An adapter fetches a
+Distributions are adapters (`ubuntu`, `debian`, `alpine`, `fedora`). An adapter fetches a
 root filesystem per architecture, configures it, installs packages and produces
 a kernel + initramfs. Everything else is shared.
 
@@ -116,9 +117,10 @@ Also needed: `qemu-system-misc` (loongarch64, and riscv64 on distributions that 
 
 CI (`.github/workflows/ci.yml`) runs on every pull request and push to main: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace` on Linux. The `check-os` job repeats clippy and the tests on macOS (Apple silicon and Intel) and Windows (x86_64 and arm64), builds the release binary and checks that it starts and that `janus doctor` and `janus build` refuse cleanly, since building media needs Linux. It does not run the QEMU end-to-end scripts below, which need root, firmware and fleet hosts, so those are run by hand.
 
-`cargo test` runs unit tests, including headless GPUI tests. `scripts/e2e.sh`
+`cargo test` runs unit tests, including headless GPUI tests covering all four
+distributions (including Fedora architecture gating). `scripts/e2e.sh`
 builds media and boots them under QEMU on amd64 and arm64
-(`DISTRO=ubuntu|debian|alpine scripts/e2e.sh all`; needs root and the tools `janus doctor` lists).
+(`DISTRO=ubuntu|debian|alpine|fedora scripts/e2e.sh all`; needs root and the tools `janus doctor` lists).
 `scripts/e2e-arch.sh <arch>` checks one added architecture alongside amd64:
 RAM-only boot, a `/home` file written on amd64 appearing on it, and its
 per-architecture overlay staying on its own volume
@@ -131,7 +133,7 @@ All four have passed for riscv64 and armhf on Ubuntu (armhf also after the virti
 (`DISTRO=alpine KERNEL=linux-lts`); the other distro and architecture pairings have not been run.
 `scripts/e2e-bios.sh` boots an amd64 ISO and raw image and an i386 ISO under SeaBIOS and under UEFI, and boots the ISO written to a drive through its hybrid MBR (`janus test-boot --bios`).
 
-`scripts/e2e-shared.sh` builds a multi-architecture ISO, raw image and block device (a loop device), checks each is smaller than the single-architecture media together, and boots every architecture from them under UEFI, and under BIOS where the architecture has it (`ARCHS=a,b,c DISTRO=alpine|debian`). CI runs it on pull requests labelled `e2e-bios`, for every architecture each of Alpine, Debian and Ubuntu publishes.
+`scripts/e2e-shared.sh` builds a multi-architecture ISO, raw image and block device (a loop device), checks each is smaller than the single-architecture media together, and boots every architecture from them under UEFI, and under BIOS where the architecture has it (`ARCHS=a,b,c DISTRO=alpine|debian|fedora`). CI runs it on pull requests labelled `e2e-bios`, for every architecture each of Alpine, Debian, Ubuntu and Fedora publishes.
 `scripts/e2e-4kn.sh` writes amd64 media to a 4096-byte-sector loop device and boots it with 4096-byte guest blocks.
 `scripts/e2e-all-arch.sh` builds one ISO with all six architectures from a single command and boots
 each architecture from it with its own firmware (`DISTRO=alpine KERNEL=linux-lts`; Alpine publishes all six). All six boot from one ISO.
