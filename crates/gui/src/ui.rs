@@ -523,7 +523,9 @@ impl Render for JanusApp {
             .flex_col()
             .gap_3()
             .w(px(560.))
-            .child(section("Distribution").child(div().flex().gap_2().children(distros)))
+            .child(
+                section("Distribution").child(div().flex().flex_wrap().gap_2().children(distros)),
+            )
             .child(section("Architectures").child(archs))
             .child(output_section)
             .child(

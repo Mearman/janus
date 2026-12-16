@@ -397,6 +397,16 @@ mod tests {
     }
 
     #[test]
+    fn fedora_allows_amd64_and_arm64_and_explains_unsupported_arches() {
+        let mut f = form();
+        f.distro = "fedora".into();
+        assert!(f.problems().is_empty(), "{:?}", f.problems());
+        f.toggle_arch(Arch::I386);
+        let problems = f.problems();
+        assert!(problems.iter().any(|p| p.contains("i386")), "{problems:?}");
+    }
+
+    #[test]
     fn drive_writes_require_selection_and_typed_confirmation() {
         let mut f = form();
         f.set_output(OutputKind::Drive);
