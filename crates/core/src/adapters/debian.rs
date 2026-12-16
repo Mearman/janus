@@ -116,7 +116,12 @@ impl OsAdapter for DebianFamily {
 
     fn fetch_rootfs(&self, ctx: &Ctx, arch: Arch, dest: &Path) -> Result<()> {
         host::ensure_emulation(ctx.runner, ctx.rep, arch)?;
-        let cache = ctx.spec.workdir.join("cache").join(self.id());
+        let cache = ctx
+            .spec
+            .workdir
+            .join("cache")
+            .join(self.id())
+            .join(arch.name());
         fs::create_dir_all(&cache)?;
         // debootstrap refuses a relative --cache-dir, and the workdir may be given relatively.
         let cache = std::path::absolute(&cache)?;
@@ -172,7 +177,7 @@ impl OsAdapter for DebianFamily {
         if arch.info().bios {
             pkgs.push("grub-pc-bin");
         }
-        ch.run("apt-get", &pkgs)?;
+        ch.run_with_env("apt-get", &pkgs, &[("INITRD", "No")])?;
         Ok(())
     }
 
@@ -216,7 +221,7 @@ impl OsAdapter for DebianFamily {
         if !report.installed.is_empty() {
             let mut args = vec!["-y", "--no-install-recommends", "install"];
             args.extend(report.installed.iter().map(|s| s.as_str()));
-            ch.run("apt-get", &args)?;
+            ch.run_with_env("apt-get", &args, &[("INITRD", "No")])?;
         }
         Ok(report)
     }
@@ -228,15 +233,25 @@ impl OsAdapter for DebianFamily {
         rootfs: &Path,
         out: &Path,
     ) -> Result<BootArtifacts> {
+        let boot = rootfs.join("boot");
+        if boot.is_dir() {
+            for entry in fs::read_dir(&boot)? {
+                let p = entry?.path();
+                if p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with("initrd.img-"))
+                {
+                    let _ = fs::remove_file(&p);
+                }
+            }
+        }
         {
             let ch = Chroot::enter(ctx.runner, ctx.rep, rootfs)?;
-            ch.run("update-initramfs", &["-u", "-k", "all"])?;
+            ch.run("update-initramfs", &["-c", "-k", "all"])?;
             ch.run("apt-get", &["clean"])?;
         }
         let _ = fs::remove_dir_all(rootfs.join("var/lib/apt/lists"));
         let _ = fs::remove_file(rootfs.join("usr/sbin/policy-rc.d"));
-
-        let boot = rootfs.join("boot");
         let newest = |prefix: &str| -> Result<std::path::PathBuf> {
             let mut found: Vec<_> = fs::read_dir(&boot)?
                 .filter_map(|e| e.ok())

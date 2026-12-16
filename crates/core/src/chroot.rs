@@ -44,6 +44,20 @@ impl<'a> Chroot<'a> {
         self.runner.run(self.rep, &self.cmd(program, args))
     }
 
+    /// Run a command inside the chroot with extra environment variables.
+    pub fn run_with_env(
+        &self,
+        program: &str,
+        args: &[&str],
+        extra_env: &[(&str, &str)],
+    ) -> Result<()> {
+        let mut cmd = self.cmd(program, args);
+        for &(k, v) in extra_env {
+            cmd = cmd.env(k, v);
+        }
+        self.runner.run(self.rep, &cmd)
+    }
+
     pub fn capture(&self, program: &str, args: &[&str]) -> Result<String> {
         self.runner.capture(self.rep, &self.cmd(program, args))
     }
