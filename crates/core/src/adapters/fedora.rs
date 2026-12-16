@@ -14,8 +14,13 @@ use anyhow::{bail, Context, Result};
 use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 const DEFAULT_MIRROR: &str = "https://dl.fedoraproject.org/pub/fedora/linux";
+
+// Lock order (strictly outermost -> innermost): HOST_ROOT_LOCK -> CONTAINER_CACHE_LOCK.
+static HOST_ROOT_LOCK: Mutex<()> = Mutex::new(());
+static CONTAINER_CACHE_LOCK: Mutex<()> = Mutex::new(());
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Flavor {
@@ -199,6 +204,9 @@ impl RpmFamily {
             .with_context(|| format!("fetching {checksum_url}"))?;
         let (tarball_name, expected_sha) = parse_container_base_checksum(&checksum_text)?;
 
+        let _cache_guard = CONTAINER_CACHE_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         fs::create_dir_all(cache)?;
         let tarball = cache.join(&tarball_name);
         let valid_cached = tarball.exists()
@@ -307,6 +315,7 @@ impl RpmFamily {
     }
 
     fn finalize_cross_rootfs(&self, ctx: &Ctx, host_arch: Arch, dest: &Path) -> Result<()> {
+        let _host_guard = HOST_ROOT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let host_root = self.ensure_host_dnf_root(ctx, host_arch)?;
         let target_mount = host_root.join("target");
         let _bind = BindMount::new(ctx.runner, ctx.rep, dest, &target_mount)?;
@@ -362,6 +371,7 @@ impl RpmFamily {
             full_args.extend_from_slice(args);
             f(&ca, &ch, &full_args)
         } else {
+            let _host_guard = HOST_ROOT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
             let host_arch = host::host_arch().expect("checked in use_host_installroot");
             let host_root = self.ensure_host_dnf_root(ctx, host_arch)?;
             let target_mount = host_root.join("target");

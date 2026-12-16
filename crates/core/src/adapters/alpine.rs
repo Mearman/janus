@@ -161,7 +161,12 @@ impl OsAdapter for Alpine {
         host::ensure_emulation(ctx.runner, ctx.rep, arch)?;
         let host_arch = host::host_arch().context("unsupported host architecture")?;
         let repo = self.repo_base(ctx);
-        let cache = ctx.spec.workdir.join("cache").join("alpine");
+        let cache = ctx
+            .spec
+            .workdir
+            .join("cache")
+            .join("alpine")
+            .join(arch.name());
         fs::create_dir_all(&cache)?;
 
         // The static apk runs natively on the host and installs for any architecture.
