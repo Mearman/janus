@@ -6,8 +6,8 @@ with optional persistence that is shared across architectures.
 
 | architecture | `--arch` | EFI loader | verified under QEMU on |
 |---|---|---|---|
-| x86-64 | `amd64` | `BOOTX64.EFI` | Ubuntu, Alpine, Fedora |
-| ARM64 | `arm64` | `BOOTAA64.EFI` | Ubuntu, Alpine, Fedora |
+| x86-64 | `amd64` | `BOOTX64.EFI` | Ubuntu, Alpine, Fedora, Arch Linux, Bazzite |
+| ARM64 | `arm64` | `BOOTAA64.EFI` | Ubuntu, Alpine, Fedora, Arch Linux |
 | 32-bit ARM | `armhf` | `BOOTARM.EFI` | Ubuntu |
 | 32-bit x86 | `i386` | `BOOTIA32.EFI` | Alpine |
 | RISC-V 64 | `riscv64` | `BOOTRISCV64.EFI` | Ubuntu |
@@ -15,8 +15,8 @@ with optional persistence that is shared across architectures.
 
 Media boot under UEFI on every architecture. The two x86 architectures (`amd64` and `i386`) also boot under legacy BIOS from the same ISO, raw image or drive: GRUB picks the 64-bit system when the CPU has long mode and the 32-bit one otherwise. arm64, armhf, riscv64 and loongarch64 have no BIOS firmware, so they are UEFI only. Any subset can share one medium (`--arch amd64,riscv64`). Which distro
 publishes which architecture differs: Ubuntu has no i386 or loongarch64 system,
-Debian bookworm has no riscv64, Alpine's loongarch64 kernel is `linux-lts`, and
-Fedora publishes `amd64` and `arm64` only. The two-architecture suite (`scripts/e2e.sh all`, amd64 and arm64) passes on Debian bookworm, Ubuntu, Alpine and Fedora 45 (with `scripts/e2e-shared.sh` also passing on Fedora for `amd64,arm64` under UEFI and `amd64` BIOS); arm64 on Debian bookworm is booted under a Cortex-A72 model because its 6.1 kernel hangs under QEMU's `max` model.
+Debian bookworm has no riscv64, Alpine's loongarch64 kernel is `linux-lts`,
+Fedora and Arch Linux publish `amd64` and `arm64` only (Arch Linux ARM `arm64` uses `gzip` squashfs compression because `linux-aarch64` omits `zstd`), and Bazzite publishes `amd64` only. The two-architecture suite (`scripts/e2e.sh all`, amd64 and arm64) passes on Debian bookworm, Ubuntu, Alpine, Fedora 45, and Arch Linux (with `scripts/e2e-shared.sh` also passing on Fedora and Arch Linux for `amd64,arm64` under UEFI and `amd64` BIOS); Bazzite passes `amd64` UEFI/BIOS ISO boots and `data-only`/`full` persistence disk checks; arm64 on Debian bookworm is booted under a Cortex-A72 model because its 6.1 kernel hangs under QEMU's `max` model.
 A build for an architecture the chosen distro does not publish fails before any
 work starts.
 
@@ -52,7 +52,7 @@ Each release on the [releases page](https://github.com/Mearman/janus/releases) c
 
 Building media needs a Linux host with root and the tools `janus doctor` lists. On macOS and Windows the tool installs and runs, but `janus build` stops at its first check and names the missing tools.
 
-The release page also provides four unofficial prebuilt multi-architecture live ISOs built by Janus (not affiliated with or endorsed by the upstream projects), with checksums in `SHA256SUMS`: `janus-alpine.iso` (`amd64`, `arm64`, `armhf`, `i386`, `riscv64`, `loongarch64`), `janus-debian.iso` (`amd64`, `arm64`, `armhf`, `i386`), `janus-ubuntu.iso` (`amd64`, `arm64`, `armhf`, `riscv64`, using `linux-image-virtual` for headroom), and `janus-fedora.iso` (`amd64`, `arm64`). Files every architecture holds identically are stored once on each medium, keeping every ISO under the 2 GiB GitHub allows a release asset.
+The release page provides organized direct download links to all versioned archives, installers, checksums, and five unofficial prebuilt multi-architecture live ISOs built by Janus (not affiliated with or endorsed by the upstream projects), with checksums in `SHA256SUMS`: `janus-<version>-alpine.iso` (`amd64`, `arm64`, `armhf`, `i386`, `riscv64`, `loongarch64`), `janus-<version>-arch.iso` (`amd64`, `arm64`), `janus-<version>-debian.iso` (`amd64`, `arm64`, `armhf`, `i386`), `janus-<version>-fedora.iso` (`amd64`, `arm64`), and `janus-<version>-ubuntu.iso` (`amd64`, `arm64`, `armhf`, `riscv64`, using `linux-image-virtual` for headroom). Files every architecture holds identically are stored once on each medium, keeping every ISO under the 2 GiB GitHub allows a release asset. Bazzite (`--distro bazzite`, `~4.5 GiB` on `amd64`) exceeds GitHub's 2 GiB per-asset limit, so it is built locally via `janus build --distro bazzite` rather than shipped as a release asset. `install.sh`, `install.ps1`, and `SHA256SUMS` keep stable unversioned entrypoints.
 
 Releases are cut automatically from conventional commits on main (`feat` bumps the minor version, `fix` and `perf` the patch, `!` or a `BREAKING CHANGE:` footer a breaking change). The tap (`Formula/janus.rb`) and the bucket (`bucket/janus.json`) in this repository are rewritten by that release.
 
@@ -85,7 +85,7 @@ names) lives in one table in `crates/core/src/arch.rs`. Adding an architecture
 means adding a variant and a table entry, plus any name mappings in the
 adapters; the compose, layout and target code does not change.
 
-Distributions are adapters (`ubuntu`, `debian`, `alpine`, `fedora`). An adapter fetches a
+Distributions are adapters (`ubuntu`, `debian`, `alpine`, `fedora`, `arch`, `bazzite`). An adapter fetches a
 root filesystem per architecture, configures it, installs packages and produces
 a kernel + initramfs. Everything else is shared.
 
@@ -117,10 +117,10 @@ Also needed: `qemu-system-misc` (loongarch64, and riscv64 on distributions that 
 
 CI (`.github/workflows/ci.yml`) runs on every pull request and push to main: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace` on Linux. The `check-os` job repeats clippy and the tests on macOS (Apple silicon and Intel) and Windows (x86_64 and arm64), builds the release binary and checks that it starts and that `janus doctor` and `janus build` refuse cleanly, since building media needs Linux. It does not run the QEMU end-to-end scripts below, which need root, firmware and fleet hosts, so those are run by hand.
 
-`cargo test` runs unit tests, including headless GPUI tests covering all four
-distributions (including Fedora architecture gating). `scripts/e2e.sh`
+`cargo test` runs unit tests, including headless GPUI tests covering all six
+distributions (including Fedora, Arch, and Bazzite architecture gating), while `python3 -m unittest discover -s scripts/release` tests changelog/asset link verification and packaging manifest generation. `scripts/e2e.sh`
 builds media and boots them under QEMU on amd64 and arm64
-(`DISTRO=ubuntu|debian|alpine|fedora scripts/e2e.sh all`; needs root and the tools `janus doctor` lists).
+(`DISTRO=ubuntu|debian|alpine|fedora|arch scripts/e2e.sh all`, plus Bazzite `amd64` UEFI/BIOS and `data-only`/`full` persistence disk boots; needs root and the tools `janus doctor` lists).
 `scripts/e2e-arch.sh <arch>` checks one added architecture alongside amd64:
 RAM-only boot, a `/home` file written on amd64 appearing on it, and its
 per-architecture overlay staying on its own volume
@@ -133,7 +133,7 @@ All four have passed for riscv64 and armhf on Ubuntu (armhf also after the virti
 (`DISTRO=alpine KERNEL=linux-lts`); the other distro and architecture pairings have not been run.
 `scripts/e2e-bios.sh` boots an amd64 ISO and raw image and an i386 ISO under SeaBIOS and under UEFI, and boots the ISO written to a drive through its hybrid MBR (`janus test-boot --bios`).
 
-`scripts/e2e-shared.sh` builds a multi-architecture ISO, raw image and block device (a loop device), checks each is smaller than the single-architecture media together, and boots every architecture from them under UEFI, and under BIOS where the architecture has it (`ARCHS=a,b,c DISTRO=alpine|debian|fedora`). CI runs it on pull requests labelled `e2e-bios`, for every architecture each of Alpine, Debian, Ubuntu and Fedora publishes.
+`scripts/e2e-shared.sh` builds a multi-architecture ISO, raw image and block device (a loop device), checks each is smaller than the single-architecture media together, and boots every architecture from them under UEFI, and under BIOS where the architecture has it (`ARCHS=a,b,c DISTRO=alpine|debian|fedora|arch`). CI runs it on pull requests labelled `e2e-bios`, for every architecture each of Alpine, Debian, Ubuntu, Fedora and Arch Linux publishes.
 `scripts/e2e-4kn.sh` writes amd64 media to a 4096-byte-sector loop device and boots it with 4096-byte guest blocks.
 `scripts/e2e-all-arch.sh` builds one ISO with all six architectures from a single command and boots
 each architecture from it with its own firmware (`DISTRO=alpine KERNEL=linux-lts`; Alpine publishes all six). All six boot from one ISO.
