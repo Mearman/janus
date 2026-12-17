@@ -1,18 +1,18 @@
 {
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Build one bootable medium that boots machines of several CPU architectures",
   "homepage": "https://github.com/Mearman/janus",
   "license": "MIT OR Apache-2.0",
   "architecture": {
     "64bit": {
-      "url": "https://github.com/Mearman/janus/releases/download/v0.5.0/janus-x86_64-pc-windows-msvc.zip",
-      "hash": "86679fd72a7c0c9e440f7d5abf0873164f8aa23c7ad5ecf1203109a7f19ee2b9",
-      "extract_dir": "janus-x86_64-pc-windows-msvc"
+      "url": "https://github.com/Mearman/janus/releases/download/v0.6.0/janus-0.6.0-x86_64-pc-windows-msvc.zip",
+      "hash": "5d6b5ca72904a1fa397a317aa3e0f63d75402da8406ebdeb43b39fca3948bdd4",
+      "extract_dir": "janus-0.6.0-x86_64-pc-windows-msvc"
     },
     "arm64": {
-      "url": "https://github.com/Mearman/janus/releases/download/v0.5.0/janus-aarch64-pc-windows-msvc.zip",
-      "hash": "5e4929a26559c236b0d852dc60859d4b799697d240641941bbbf3f2da4d8d244",
-      "extract_dir": "janus-aarch64-pc-windows-msvc"
+      "url": "https://github.com/Mearman/janus/releases/download/v0.6.0/janus-0.6.0-aarch64-pc-windows-msvc.zip",
+      "hash": "b60b976180f0440f24231336f300a23e0468cbbba4226b8305f63b1b92d01ebb",
+      "extract_dir": "janus-0.6.0-aarch64-pc-windows-msvc"
     }
   },
   "bin": "janus.exe",
@@ -22,10 +22,12 @@
   "autoupdate": {
     "architecture": {
       "64bit": {
-        "url": "https://github.com/Mearman/janus/releases/download/v$version/janus-x86_64-pc-windows-msvc.zip"
+        "url": "https://github.com/Mearman/janus/releases/download/v$version/janus-$version-x86_64-pc-windows-msvc.zip",
+        "extract_dir": "janus-$version-x86_64-pc-windows-msvc"
       },
       "arm64": {
-        "url": "https://github.com/Mearman/janus/releases/download/v$version/janus-aarch64-pc-windows-msvc.zip"
+        "url": "https://github.com/Mearman/janus/releases/download/v$version/janus-$version-aarch64-pc-windows-msvc.zip",
+        "extract_dir": "janus-$version-aarch64-pc-windows-msvc"
       }
     }
   }
