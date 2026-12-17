@@ -111,6 +111,8 @@ pub const ARCH_SHARED_MARKER: &str = ".janus-shared-arch";
 pub const VARIANT_SHARED_MARKER: &str = ".janus-shared-variant";
 
 fn create_dirs_preserving_perms(src_root: &Path, dst_root: &Path, rel_dir: &Path) -> Result<()> {
+    #[cfg(not(unix))]
+    let _ = src_root;
     let mut cur = PathBuf::new();
     for comp in rel_dir.components() {
         cur.push(comp);
