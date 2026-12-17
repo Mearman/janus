@@ -194,12 +194,12 @@ jobs:
         with:
           fetch-depth: 0
       - id: next
-        run: python3 scripts/release/semver.py next --notes notes.md | tee -a "$GITHUB_OUTPUT"
+        run: python3 scripts/release/semver.py next --commits commits.json | tee -a "$GITHUB_OUTPUT"
       - if: steps.next.outputs.released == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: notes
-          path: notes.md
+          name: plan
+          path: commits.json
 
   # Binaries and installers for every platform.
   build:
@@ -291,8 +291,8 @@ jobs:
           name: dist-${{ matrix.target }}
           path: dist/*
 
-  # Each prebuilt ISO holds the distribution's published architectures. Files all of them hold identically are stored once, keeping every ISO under the 2 GiB GitHub allows a release asset.
-  # Anyone wanting another selection or kernel builds it with `janus build --distro ... --arch a,b`.
+  # Each prebuilt ISO holds the distribution's verified architectures and variant selection under GitHub's 2 GiB per-asset cap.
+  # Anyone wanting another selection or kernel builds it with `janus build --distro ... --variant ... --arch ...`.
   isos:
     needs: plan
     if: needs.plan.outputs.released == 'true'
@@ -302,27 +302,22 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - distro: alpine
-            archs: amd64,arm64,armhf,i386,riscv64,loongarch64
-            kernel: linux-lts
-            extra_tools: ""
-          - distro: debian
-            archs: amd64,arm64,armhf,i386
-            kernel: ""
-            extra_tools: "debootstrap debian-archive-keyring"
-          # linux-image-virtual installs the generic kernel and core modules without the ~475 MiB linux-firmware / linux-modules-extra packages, keeping the 4-arch ISO comfortably below GitHub's 2 GiB per-asset cap.
-          - distro: ubuntu
-            archs: amd64,arm64,armhf,riscv64
-            kernel: linux-image-virtual
-            extra_tools: "debootstrap"
-          - distro: fedora
-            archs: amd64,arm64
-            kernel: ""
-            extra_tools: "zstd"
-          - distro: arch
-            archs: amd64,arm64
-            kernel: ""
-            extra_tools: "zstd"
+          - { id: alpine-server, distro: alpine, variants: "server", variant_slug: server, archs: "amd64,arm64,armhf,i386,riscv64,loongarch64", kernel: linux-lts, extra_tools: "" }
+          - { id: alpine-desktop, distro: alpine, variants: "desktop", variant_slug: desktop, archs: "amd64,arm64", kernel: linux-lts, extra_tools: "" }
+          - { id: alpine-server-desktop, distro: alpine, variants: "server,desktop", variant_slug: server-desktop, archs: "amd64,arm64", kernel: linux-lts, extra_tools: "" }
+          - { id: arch-server, distro: arch, variants: "server", variant_slug: server, archs: "amd64,arm64", kernel: "", extra_tools: "zstd" }
+          - { id: arch-desktop, distro: arch, variants: "desktop", variant_slug: desktop, archs: "amd64,arm64", kernel: "", extra_tools: "zstd" }
+          - { id: arch-server-desktop, distro: arch, variants: "server,desktop", variant_slug: server-desktop, archs: "amd64,arm64", kernel: "", extra_tools: "zstd" }
+          - { id: debian-server, distro: debian, variants: "server", variant_slug: server, archs: "amd64,arm64,armhf,i386", kernel: "", extra_tools: "debootstrap debian-archive-keyring" }
+          - { id: debian-desktop, distro: debian, variants: "desktop", variant_slug: desktop, archs: "amd64,arm64", kernel: "", extra_tools: "debootstrap debian-archive-keyring" }
+          - { id: debian-server-desktop, distro: debian, variants: "server,desktop", variant_slug: server-desktop, archs: "amd64,arm64", kernel: "", extra_tools: "debootstrap debian-archive-keyring" }
+          - { id: fedora-server, distro: fedora, variants: "server", variant_slug: server, archs: "amd64,arm64", kernel: "", extra_tools: "zstd" }
+          - { id: fedora-desktop, distro: fedora, variants: "desktop", variant_slug: desktop, archs: "amd64,arm64", kernel: "", extra_tools: "zstd" }
+          - { id: fedora-server-desktop, distro: fedora, variants: "server,desktop", variant_slug: server-desktop, archs: "amd64,arm64", kernel: "", extra_tools: "zstd" }
+          # linux-image-virtual installs the generic kernel and core modules without the ~475 MiB linux-firmware / linux-modules-extra packages.
+          - { id: ubuntu-server, distro: ubuntu, variants: "server", variant_slug: server, archs: "amd64,arm64,armhf,riscv64", kernel: linux-image-virtual, extra_tools: "debootstrap" }
+          - { id: ubuntu-desktop, distro: ubuntu, variants: "desktop", variant_slug: desktop, archs: "amd64,arm64", kernel: linux-image-virtual, extra_tools: "debootstrap" }
+          - { id: ubuntu-server-desktop, distro: ubuntu, variants: "server,desktop", variant_slug: server-desktop, archs: "amd64,arm64", kernel: linux-image-virtual, extra_tools: "debootstrap" }
     env:
       VERSION: ${{ needs.plan.outputs.version }}
     steps:
@@ -341,21 +336,44 @@ jobs:
       - run: cargo build --release -p janusboot
       - name: Build the ISO
         run: |
-          # Every architecture's system is unpacked at once; the runner's /mnt volume has the room.
-          sudo mkdir -p /mnt/janus-work && sudo chown "$USER" /mnt/janus-work
-          mkdir -p dist
+          # Every target's system is unpacked at once; the runner's /mnt volume has the room.
+          sudo mkdir -p /mnt/janus-work/out && sudo chown "$USER:$USER" /mnt/janus-work /mnt/janus-work/out
+          mkdir -p dist meta
           kernel="${{ matrix.kernel }}"
-          iso="dist/janus-$VERSION-${{ matrix.distro }}.iso"
-          sudo ./target/release/janus build --distro "${{ matrix.distro }}" ${kernel:+--kernel-package "$kernel"} --arch "${{ matrix.archs }}" --iso "$iso" --workdir /mnt/janus-work
-          sudo chown -R "$USER" dist
-          ls -l dist
-          size=$(stat -c %s "$iso")
-          limit=$((2 * 1024 * 1024 * 1024))
-          if [ "$size" -ge "$limit" ]; then echo "::error::the ISO is $size bytes, over GitHub's per-asset limit of $limit"; exit 1; fi
+          tmp_iso="/mnt/janus-work/out/build.iso"
+          tmp_manifest="/mnt/janus-work/out/build.manifest.json"
+          sudo ./target/release/janus build \
+            --distro "${{ matrix.distro }}" \
+            --variant "${{ matrix.variants }}" \
+            ${kernel:+--kernel-package "$kernel"} \
+            --arch "${{ matrix.archs }}" \
+            --iso "$tmp_iso" \
+            --manifest "$tmp_manifest" \
+            --workdir /mnt/janus-work
+          sudo chown "$USER:$USER" "$tmp_iso" "$tmp_manifest"
+          python3 - "$VERSION" "${{ matrix.distro }}" "${{ matrix.variant_slug }}" "$tmp_iso" "$tmp_manifest" << 'PY'
+          import json, shutil, sys
+          ver, distro, var_slug, tmp_iso, tmp_manifest = sys.argv[1:]
+          m = json.loads(open(tmp_manifest).read())
+          os_ver = m["os_version"]["filename_version"]
+          asset = f"janus-{ver}-{distro}-{os_ver}-{var_slug}.iso"
+          m["asset_filename"] = asset
+          shutil.move(tmp_iso, f"dist/{asset}")
+          open(f"meta/janus-{ver}-{distro}-{os_ver}-{var_slug}.manifest.json", "w").write(json.dumps(m, indent=2) + "\n")
+          print(f"Built {asset} ({m['output_size_bytes']} bytes)")
+          PY
+          ls -l dist meta
+          for iso in dist/*.iso; do
+            size=$(stat -c %s "$iso")
+            limit=$((2 * 1024 * 1024 * 1024))
+            if [ "$size" -ge "$limit" ]; then echo "::error::the ISO $iso is $size bytes, over GitHub's per-asset limit of $limit"; exit 1; fi
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: dist-iso-${{ matrix.distro }}
-          path: dist/*
+          name: dist-iso-${{ matrix.id }}
+          path: |
+            dist/*
+            meta/*
           compression-level: 0
 
   # Tag, release, update the tap and bucket, and publish the crates.
@@ -384,9 +402,14 @@ jobs:
           git fetch -q origin main
           if [ "$(git rev-parse origin/main)" = "$GITHUB_SHA" ]; then echo ok=true >> "$GITHUB_OUTPUT"; else echo "main moved on; skipping"; echo ok=false >> "$GITHUB_OUTPUT"; fi
       - if: steps.guard.outputs.ok == 'true'
+        name: Prepare release staging on /mnt
+        run: |
+          sudo mkdir -p /mnt/janus-release/artefacts /mnt/janus-release/dist
+          sudo chown -R "$USER:$USER" /mnt/janus-release
+      - if: steps.guard.outputs.ok == 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          path: artefacts
+          path: /mnt/janus-release/artefacts
       - if: steps.guard.outputs.ok == 'true'
         name: Libraries for packaging the crates
         run: |
@@ -395,13 +418,14 @@ jobs:
       - if: steps.guard.outputs.ok == 'true'
         name: Commit the release
         run: |
-          mkdir -p dist
-          find artefacts -type f ! -name notes.md ! -name '*.wixpdb' -exec mv {} dist/ \;
-          cp scripts/release/install.sh scripts/release/install.ps1 dist/
-          (cd dist && sha256sum * > ../SHA256SUMS && mv ../SHA256SUMS .)
-          python3 scripts/release/semver.py verify-notes artefacts/notes/notes.md "$VERSION" dist
+          STAGE=/mnt/janus-release
+          find "$STAGE/artefacts" -type f ! -name 'notes.md' ! -name 'commits.json' ! -name '*.manifest.json' ! -name '*.wixpdb' -exec mv {} "$STAGE/dist/" \;
+          cp scripts/release/install.sh scripts/release/install.ps1 "$STAGE/dist/"
+          (cd "$STAGE/dist" && sha256sum * > ../SHA256SUMS && mv ../SHA256SUMS .)
+          python3 scripts/release/semver.py render-notes "$VERSION" "$STAGE/artefacts/plan/commits.json" "$STAGE/artefacts" "$STAGE/notes.md"
+          python3 scripts/release/semver.py verify-notes "$STAGE/notes.md" "$VERSION" "$STAGE/dist" --manifests "$STAGE/artefacts"
           python3 scripts/release/set-version.py "$VERSION"
-          python3 scripts/release/render-packaging.py "$VERSION" dist
+          python3 scripts/release/render-packaging.py "$VERSION" "$STAGE/dist"
           cargo update --workspace
           git config user.name "Joseph Mearman"
           git config user.email "joseph@mearman.co.uk"
@@ -411,7 +435,7 @@ jobs:
       - if: steps.guard.outputs.ok == 'true'
         name: GitHub release
         # Creating the release creates its tag at the release commit, so a failure here leaves no tag without a release.
-        run: gh release create "$TAG" dist/* --title "$TAG" --notes-file artefacts/notes/notes.md --target "$(git rev-parse HEAD)"
+        run: gh release create "$TAG" /mnt/janus-release/dist/* --title "$TAG" --notes-file /mnt/janus-release/notes.md --target "$(git rev-parse HEAD)"
 
   # Publish the crates with crates.io trusted publishing: a short-lived token minted from this run's OIDC identity,
   # so no registry secret is stored. crates.io only accepts a trusted publisher for a crate that already exists,

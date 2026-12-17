@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
 """Work out the next semantic version from conventional commits and verify release notes.
 
-    semver.py next [--notes FILE]                    print `released=`, `version=` and `tag=` lines
-    semver.py verify-notes NOTES_FILE VERSION DIST   verify release notes link every asset in DIST
+    semver.py next [--notes FILE] [--commits FILE]
+        Print `released=`, `version=` and `tag=` lines.
+    semver.py render-notes VERSION COMMITS_FILE MANIFESTS_DIR OUTPUT_FILE
+        Render release notes using commits JSON and *.manifest.json metadata.
+    semver.py verify-notes NOTES_FILE VERSION DIST_DIR [--manifests MANIFESTS_DIR]
+        Verify release notes link every asset in DIST_DIR and match manifests.
 
 Rules, applied to the commits since the latest `v*` tag:
   * `!` after the type or a `BREAKING CHANGE:` footer is a breaking change;
@@ -13,6 +17,7 @@ a feature the minor and a fix the patch. With no tag yet, the first release is t
 version in Cargo.toml.
 """
 import argparse
+import json
 import re
 import subprocess
 import sys
@@ -22,6 +27,15 @@ REPO = "Mearman/janus"
 UNVERSIONED_ASSETS = {"install.sh", "install.ps1", "SHA256SUMS"}
 HEADER = re.compile(r"^(?P<type>[a-z]+)(?:\((?P<scope>[^)]*)\))?(?P<bang>!)?: (?P<desc>.+)$")
 SECTIONS = [("breaking", "Breaking changes"), ("feat", "Features"), ("fix", "Fixes"), ("perf", "Performance")]
+DISTRO_NAMES = {
+    "alpine": "Alpine Linux",
+    "arch": "Arch Linux",
+    "bazzite": "Bazzite",
+    "debian": "Debian",
+    "fedora": "Fedora",
+    "ubuntu": "Ubuntu",
+}
+VARIANT_ORDER = {"server": 0, "desktop": 1, "kde": 0, "gnome": 1, "deck": 2, "deck-gnome": 3}
 
 
 def git(*args):
@@ -82,8 +96,8 @@ def download_url(version, asset):
     return f"https://github.com/{REPO}/releases/download/v{version}/{asset}"
 
 
-def release_assets(version):
-    """Return all exact filenames uploaded to GitHub Releases for `version`."""
+def base_release_assets(version):
+    """Return all non-ISO release asset filenames for `version`."""
     return [
         "install.sh",
         "install.ps1",
@@ -108,19 +122,66 @@ def release_assets(version):
         f"janus-{version}-aarch64-pc-windows-msvc.msi",
         f"janus-{version}-aarch64-pc-windows-msvc.zip",
         f"janus-{version}-aarch64-pc-windows-msvc.zip.sha256",
-        f"janus-{version}-alpine.iso",
-        f"janus-{version}-arch.iso",
-        f"janus-{version}-debian.iso",
-        f"janus-{version}-fedora.iso",
-        f"janus-{version}-ubuntu.iso",
     ]
+
+
+def release_assets(version, iso_assets=None):
+    """Return all exact filenames uploaded to GitHub Releases for `version`."""
+    if iso_assets is None:
+        iso_assets = [f"janus-{version}-{d}.iso" for d in ("alpine", "arch", "debian", "fedora", "ubuntu")]
+    return base_release_assets(version) + list(iso_assets)
 
 
 def _link(version, asset):
     return f"[`{asset}`]({download_url(version, asset)})"
 
 
-def notes(version, commits):
+def format_size(size_bytes: int) -> str:
+    gib = 1024 ** 3
+    mib = 1024 ** 2
+    if size_bytes >= gib:
+        return f"{size_bytes / gib:.2f} GiB"
+    return f"{size_bytes / mib:.0f} MiB"
+
+
+def load_manifests(manifests_dir: Path) -> list[dict]:
+    if not manifests_dir.is_dir():
+        return []
+    manifests = []
+    for p in sorted(manifests_dir.rglob("*.manifest.json")):
+        if p.is_file():
+            manifests.append(json.loads(p.read_text()))
+    return manifests
+
+
+def manifest_asset_name(manifest: dict) -> str:
+    return manifest.get("asset_filename") or Path(manifest["output"]).name
+
+
+def _manifest_sort_key(manifest: dict):
+    variants = manifest.get("variants") or []
+    ranks = tuple(VARIANT_ORDER.get(v, 99) for v in variants)
+    return (
+        manifest.get("distro", ""),
+        len(variants),
+        ranks,
+        variants,
+        manifest_asset_name(manifest),
+    )
+
+
+def _manifest_variants_label(manifest: dict) -> str:
+    labels = []
+    for sys_entry in manifest.get("systems") or []:
+        lbl = sys_entry.get("variant_label") or sys_entry.get("variant", "")
+        if lbl and lbl not in labels:
+            labels.append(lbl)
+    if not labels:
+        labels = [v.replace("-", " ").title() for v in manifest.get("variants") or []]
+    return " + ".join(labels)
+
+
+def notes(version, commits, iso_manifests=None):
     lines = [f"## {version}", ""]
     for kind, title in SECTIONS:
         group = [c for c in commits if c[1] == kind]
@@ -216,21 +277,42 @@ def notes(version, commits):
         "#### Prebuilt Multi-Architecture Live ISOs",
         "",
         "Unofficial multi-architecture live ISOs built by Janus (not affiliated with or endorsed by the upstream projects), with SHA-256 checksums in `SHA256SUMS`. "
-        "Bazzite (`--distro bazzite`) images exceed GitHub Releases' 2 GiB per-asset limit and are built locally with `janus build --distro bazzite`.",
-        "",
-        "| Distribution | Architectures | Download |",
-        "|---|---|---|",
-        f"| Alpine Linux | `amd64`, `arm64`, `armhf`, `i386`, `riscv64`, `loongarch64` | {_link(version, f'janus-{version}-alpine.iso')} |",
-        f"| Arch Linux | `amd64`, `arm64` | {_link(version, f'janus-{version}-arch.iso')} |",
-        f"| Debian | `amd64`, `arm64`, `armhf`, `i386` | {_link(version, f'janus-{version}-debian.iso')} |",
-        f"| Fedora | `amd64`, `arm64` | {_link(version, f'janus-{version}-fedora.iso')} |",
-        f"| Ubuntu | `amd64`, `arm64`, `armhf`, `riscv64` | {_link(version, f'janus-{version}-ubuntu.iso')} |",
+        "Separate and combined variant ISOs are shipped where they fit under GitHub Releases' 2 GiB per-asset limit; "
+        "larger combinations and Bazzite (`janus build --distro bazzite --variant kde|gnome|deck|deck-gnome`) can be built locally.",
         "",
     ]
+
+    if iso_manifests is not None:
+        lines += [
+            "| Distribution | OS Version | Variants | Architectures | Size | Download |",
+            "|---|---|---|---|---|---|",
+        ]
+        for m in sorted(iso_manifests, key=_manifest_sort_key):
+            distro_id = m.get("distro", "")
+            distro_label = DISTRO_NAMES.get(distro_id, distro_id)
+            os_ver = (m.get("os_version") or {}).get("display_version", "")
+            var_label = _manifest_variants_label(m)
+            archs = ", ".join(f"`{a}`" for a in (m.get("archs") or []))
+            size_str = format_size(int(m.get("output_size_bytes", 0)))
+            asset = manifest_asset_name(m)
+            lines.append(
+                f"| {distro_label} | {os_ver} | {var_label} | {archs} | {size_str} | {_link(version, asset)} |"
+            )
+    else:
+        lines += [
+            "| Distribution | Architectures | Download |",
+            "|---|---|---|",
+            f"| Alpine Linux | `amd64`, `arm64`, `armhf`, `i386`, `riscv64`, `loongarch64` | {_link(version, f'janus-{version}-alpine.iso')} |",
+            f"| Arch Linux | `amd64`, `arm64` | {_link(version, f'janus-{version}-arch.iso')} |",
+            f"| Debian | `amd64`, `arm64`, `armhf`, `i386` | {_link(version, f'janus-{version}-debian.iso')} |",
+            f"| Fedora | `amd64`, `arm64` | {_link(version, f'janus-{version}-fedora.iso')} |",
+            f"| Ubuntu | `amd64`, `arm64`, `armhf`, `riscv64` | {_link(version, f'janus-{version}-ubuntu.iso')} |",
+        ]
+    lines.append("")
     return "\n".join(lines).rstrip() + "\n"
 
 
-def verify_notes(notes_path: Path, version: str, dist_dir: Path) -> list[str]:
+def verify_notes(notes_path: Path, version: str, dist_dir: Path, manifests_dir: Path | None = None) -> list[str]:
     errors = []
     if not notes_path.is_file():
         return [f"notes file does not exist: {notes_path}"]
@@ -268,6 +350,34 @@ def verify_notes(notes_path: Path, version: str, dist_dir: Path) -> list[str]:
         if asset not in dist_set:
             errors.append(f"notes link asset '{asset}' does not exist in {dist_dir}")
 
+    if manifests_dir is not None:
+        if not manifests_dir.is_dir():
+            errors.append(f"manifests directory does not exist: {manifests_dir}")
+        else:
+            manifests = load_manifests(manifests_dir)
+            if not manifests:
+                errors.append(f"no *.manifest.json files found in {manifests_dir}")
+            manifest_assets = set()
+            for m in manifests:
+                asset = manifest_asset_name(m)
+                manifest_assets.add(asset)
+                if asset not in dist_set:
+                    errors.append(f"manifest asset '{asset}' does not exist in {dist_dir}")
+                os_info = m.get("os_version") or {}
+                fn_ver = os_info.get("filename_version", "")
+                disp_ver = os_info.get("display_version", "")
+                if not fn_ver or fn_ver not in asset:
+                    errors.append(
+                        f"ISO asset '{asset}' does not include OS version slug '{fn_ver}'"
+                    )
+                if not disp_ver or disp_ver not in notes_text:
+                    errors.append(
+                        f"release notes missing OS display version '{disp_ver}' for '{asset}'"
+                    )
+            for iso in sorted(f for f in dist_files if f.endswith(".iso")):
+                if iso not in manifest_assets:
+                    errors.append(f"ISO '{iso}' in {dist_dir} has no matching manifest in {manifests_dir}")
+
     return errors
 
 
@@ -289,11 +399,19 @@ def main():
 
     p_next = sub.add_parser("next")
     p_next.add_argument("--notes", type=Path)
+    p_next.add_argument("--commits", type=Path)
+
+    p_render = sub.add_parser("render-notes")
+    p_render.add_argument("version")
+    p_render.add_argument("commits_file", type=Path)
+    p_render.add_argument("manifests_dir", type=Path)
+    p_render.add_argument("output_file", type=Path)
 
     p_verify = sub.add_parser("verify-notes")
     p_verify.add_argument("notes_file", type=Path)
     p_verify.add_argument("version")
     p_verify.add_argument("dist_dir", type=Path)
+    p_verify.add_argument("--manifests", type=Path)
 
     args = ap.parse_args()
     if args.command == "next":
@@ -304,12 +422,20 @@ def main():
         version, commits = found
         if args.notes:
             args.notes.write_text(notes(version, commits))
+        if args.commits:
+            args.commits.write_text(json.dumps(commits, indent=2) + "\n")
         print("released=true")
         print(f"version={version}")
         print(f"tag=v{version}")
         return 0
 
-    errors = verify_notes(args.notes_file, args.version, args.dist_dir)
+    if args.command == "render-notes":
+        commits = [tuple(c) for c in json.loads(args.commits_file.read_text())]
+        manifests = load_manifests(args.manifests_dir)
+        args.output_file.write_text(notes(args.version, commits, iso_manifests=manifests))
+        return 0
+
+    errors = verify_notes(args.notes_file, args.version, args.dist_dir, args.manifests)
     if errors:
         for err in errors:
             print(f"verify-notes error: {err}", file=sys.stderr)
