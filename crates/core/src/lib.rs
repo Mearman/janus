@@ -27,6 +27,7 @@ pub mod event;
 pub mod host;
 pub mod hybrid;
 pub mod layout;
+pub mod metadata;
 pub mod persist;
 pub mod protocol;
 pub mod qemu;
