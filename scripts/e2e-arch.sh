@@ -4,17 +4,17 @@
 # Boots the architecture on its own (RAM-only), shares /home with amd64 through
 # a data-only persistence volume, and checks that a full-persistence system
 # overlay stays on the architecture's own volume.
-# Env: DISTRO (ubuntu|debian|alpine), WORK, KERNEL, TIMEOUT (seconds per boot).
+# Env: DISTRO (ubuntu|debian|alpine|fedora|arch|bazzite), WORK, KERNEL, TIMEOUT (seconds per boot).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ARCH=${1:?usage: $0 <arch>}
 JANUS=${JANUS:-target/release/janus}
 WORK=${WORK:-janus-work}
 DISTRO=${DISTRO:-ubuntu}
-# Debian names its kernel package per architecture, so the adapter's own choice is used unless KERNEL is set.
+# Debian, Fedora, Arch, and Bazzite name their kernel packages per architecture/family, so each adapter's own choice is used unless KERNEL is set.
 case "$DISTRO" in
   alpine) KERNEL=${KERNEL:-linux-virt} ;;
-  debian|fedora) KERNEL=${KERNEL:-} ;;
+  debian|fedora|arch|bazzite) KERNEL=${KERNEL:-} ;;
   *) KERNEL=${KERNEL:-linux-image-virtual} ;;
 esac
 KERNEL_ARGS=(${KERNEL:+--kernel-package "$KERNEL"})

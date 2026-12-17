@@ -10,7 +10,7 @@ DISTRO=${DISTRO:-alpine}
 # Debian names its kernel package per architecture, so the adapter's own choice is used unless KERNEL is set.
 case "$DISTRO" in
   alpine) KERNEL=${KERNEL:-linux-virt} ;;
-  debian|fedora) KERNEL=${KERNEL:-} ;;
+  debian|fedora|arch|bazzite) KERNEL=${KERNEL:-} ;;
   *) KERNEL=${KERNEL:-linux-image-virtual} ;;
 esac
 KERNEL_ARGS=(${KERNEL:+--kernel-package "$KERNEL"})

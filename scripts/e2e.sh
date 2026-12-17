@@ -8,20 +8,31 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 JANUS=${JANUS:-target/release/janus}
 WORK=${WORK:-janus-work}
-DISTRO=${DISTRO:-ubuntu}   # ubuntu | debian | alpine | fedora
-# Debian and Fedora use each adapter's own kernel package unless KERNEL is set.
+DISTRO=${DISTRO:-ubuntu}   # ubuntu | debian | alpine | fedora | arch | bazzite
+# Debian, Fedora, Arch, and Bazzite use each adapter's own kernel package unless KERNEL is set.
 case "$DISTRO" in
   alpine) KERNEL=${KERNEL:-linux-virt} ;;
-  debian|fedora) KERNEL=${KERNEL:-} ;;
+  debian|fedora|arch|bazzite) KERNEL=${KERNEL:-} ;;
   *) KERNEL=${KERNEL:-linux-image-virtual} ;;
 esac
-if [ "$DISTRO" = fedora ]; then
-  IMAGE_SIZE_MIB=${IMAGE_SIZE_MIB:-3072}
-  INSTALLED_SIZE_MIB=${INSTALLED_SIZE_MIB:-6144}
-else
-  IMAGE_SIZE_MIB=${IMAGE_SIZE_MIB:-2048}
-  INSTALLED_SIZE_MIB=${INSTALLED_SIZE_MIB:-5120}
-fi
+case "$DISTRO" in
+  bazzite)
+    IMAGE_SIZE_MIB=${IMAGE_SIZE_MIB:-16384}
+    INSTALLED_SIZE_MIB=${INSTALLED_SIZE_MIB:-20480}
+    ;;
+  arch)
+    IMAGE_SIZE_MIB=${IMAGE_SIZE_MIB:-4096}
+    INSTALLED_SIZE_MIB=${INSTALLED_SIZE_MIB:-6144}
+    ;;
+  fedora)
+    IMAGE_SIZE_MIB=${IMAGE_SIZE_MIB:-3072}
+    INSTALLED_SIZE_MIB=${INSTALLED_SIZE_MIB:-6144}
+    ;;
+  *)
+    IMAGE_SIZE_MIB=${IMAGE_SIZE_MIB:-2048}
+    INSTALLED_SIZE_MIB=${INSTALLED_SIZE_MIB:-5120}
+    ;;
+esac
 KERNEL_ARGS=(${KERNEL:+--kernel-package "$KERNEL"})
 TIMEOUT=${TIMEOUT:-570}
 mkdir -p "$WORK/out"
