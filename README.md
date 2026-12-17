@@ -22,17 +22,33 @@ work starts.
 
 ### Shared files
 
-A medium holding several architectures stores each file that every one of them has identically (same content, size, permissions and owner, found by checksum) once, not once per architecture. Most of a system's size is such data (firmware above all), so the saving is large and grows with every architecture added. The shared files go into one `common.squashfs` that sits in each architecture's live directory as a hard link: an ISO 9660 image records that as one extent and an ext4 image as one inode, so ISOs, raw images and drives all hold it once. At boot the live system mounts it beneath the architecture's own image. Files under 128 KiB, and anything under `boot/`, stay per architecture, and a build for a single architecture has nothing to share. The shared image holds a marker file, and a self-test build (`--selftest`) prints `JANUS-SHARED-LAYER: yes` or `no` on the console, so a boot shows whether the layer is in use. `scripts/e2e-shared.sh` measures the saving and boots every architecture from the shared medium, failing a boot that reports `no`.
+A medium holding several architectures or variants stores each shared file once, not once per system. Across two levels, Janus extracts:
+
+1. `common.squashfs` — files identical across every `(variant, arch)` root on the medium (firmware blobs, icons, documentation), stored once by hard link (`xorriso` records one extent and ext4 one inode).
+2. `common-arch.squashfs` / `common-variant.squashfs` — files shared per architecture across variants or per variant across architectures.
+
+At boot the live system stacks these shared layers beneath `filesystem.squashfs`. Identical kernels and initramfs images are likewise hard-linked by SHA-256 checksum, files under 16 KiB and `boot/` metadata stay per system, and single-target builds skip shared layers. The global shared image holds a marker file, and a self-test build (`--selftest`) prints `JANUS-SHARED-LAYER: yes` or `no` (plus `JANUS-SHARED-LAYERS: ...`) on the console, while `JANUS-VARIANT: <id>` and `JANUS-OS-VERSION: <name>` identify the booted variant and release. `scripts/e2e-shared.sh` verifies multi-architecture sharing and `scripts/e2e-variants.sh` verifies multi-variant stacking, `--menu-entry` selection, and per-variant persistence isolation.
 
 ```
-janus build --iso out.iso                          # RAM-only live system
-janus build --image disk.img --persistence full    # shared /home + per-arch overlays
+janus build --iso out.iso                                      # RAM-only live system (default variant)
+janus build --variant server,desktop --iso combined.iso        # multi-variant + multi-arch ISO
+janus build --variant desktop --manifest out.manifest.json --iso dsk.iso
+janus build --image disk.img --persistence full                # shared /home + per-system overlays
 janus build --device /dev/sdX --yes-erase /dev/sdX --persistence installed
-janus persist-add --target usb.img --persistence data-only   # add a data partition to a written ISO
-janus build --iso out.iso --arch amd64,riscv64    # choose architectures
-janus test-boot --iso out.iso --arch arm64         # boot under QEMU with that architecture's firmware
-janus doctor [--distro <id>]                       # check host tools (all or one distribution)
+janus persist-add --target usb.img --persistence data-only       # add a data partition to a written ISO
+janus build --iso out.iso --arch amd64,riscv64                 # choose architectures
+janus test-boot --iso combined.iso --arch amd64 --menu-entry 1 # boot second GRUB menu entry under QEMU
+janus doctor [--distro <id>]                                   # check host tools (all or one distribution)
 ```
+
+### Variants
+
+Every distribution supports `--variant` (repeatable or comma-separated) to build separate single-variant media or combined multi-variant media with a unified GRUB menu and shared `/home` + per-`(variant, arch)` overlay persistence (`p-<var>-<arch>`):
+
+| distribution | default variant | available variants | notes |
+|---|---|---|---|
+| `ubuntu`, `debian`, `fedora`, `arch`, `alpine` | `server` | `server`, `desktop` | `desktop` installs Xorg + XFCE + LightDM autologin (`NetworkManager` wired DHCP) |
+| `bazzite` | `kde` | `kde`, `gnome`, `deck`, `deck-gnome` | maps directly to `ghcr.io/ublue-os/bazzite*` OCI flavors (`amd64` only) |
 
 ## Install
 
@@ -52,7 +68,7 @@ Each release on the [releases page](https://github.com/Mearman/janus/releases) c
 
 Building media needs a Linux host with root and the tools `janus doctor` lists. On macOS and Windows the tool installs and runs, but `janus build` stops at its first check and names the missing tools.
 
-The release page provides organized direct download links to all versioned archives, installers, checksums, and five unofficial prebuilt multi-architecture live ISOs built by Janus (not affiliated with or endorsed by the upstream projects), with checksums in `SHA256SUMS`: `janus-<version>-alpine.iso` (`amd64`, `arm64`, `armhf`, `i386`, `riscv64`, `loongarch64`), `janus-<version>-arch.iso` (`amd64`, `arm64`), `janus-<version>-debian.iso` (`amd64`, `arm64`, `armhf`, `i386`), `janus-<version>-fedora.iso` (`amd64`, `arm64`), and `janus-<version>-ubuntu.iso` (`amd64`, `arm64`, `armhf`, `riscv64`, using `linux-image-virtual` for headroom). Files every architecture holds identically are stored once on each medium, keeping every ISO under the 2 GiB GitHub allows a release asset. Bazzite (`--distro bazzite`, `~4.5 GiB` on `amd64`) exceeds GitHub's 2 GiB per-asset limit, so it is built locally via `janus build --distro bazzite` rather than shipped as a release asset. `install.sh`, `install.ps1`, and `SHA256SUMS` keep stable unversioned entrypoints.
+The release page provides organized direct download links to all versioned archives, installers, checksums, and 15 unofficial prebuilt multi-architecture live ISOs built by Janus (not affiliated with or endorsed by the upstream projects), named `janus-<janus-version>-<distro>-<os-version>-<variant>.iso` with OS release metadata verified from each built medium (using the UTC build date `YYYY.MM.DD` for rolling Arch Linux) and checksums in `SHA256SUMS`. Each of `alpine`, `arch`, `debian`, `fedora`, and `ubuntu` ships separate `server`, separate `desktop`, and combined `server-desktop` multi-architecture ISOs, every asset staying under GitHub's 2 GiB per-asset limit via two-level squashfs deduplication and SHA-256 boot-blob hardlinking (`ubuntu` uses `linux-image-virtual` for headroom). Bazzite (`--distro bazzite --variant kde|gnome|deck|deck-gnome`, `~4.5 GiB` on `amd64`) exceeds GitHub's 2 GiB limit and is built locally via `janus build`. `install.sh`, `install.ps1`, and `SHA256SUMS` keep stable unversioned entrypoints.
 
 Releases are cut automatically from conventional commits on main (`feat` bumps the minor version, `fix` and `perf` the patch, `!` or a `BREAKING CHANGE:` footer a breaking change). The tap (`Formula/janus.rb`) and the bucket (`bucket/janus.json`) in this repository are rewritten by that release.
 
@@ -65,6 +81,7 @@ use janus_core::{Arch, BuildSpec, Output};
 
 let mut spec = BuildSpec::new("alpine", Output::Iso { path: "janus.iso".into() }, "janus-work".into());
 spec.archs = vec![Arch::Amd64, Arch::Arm64];
+spec.variants = vec!["server".into(), "desktop".into()];
 spec.validate()?;
 ```
 
@@ -74,7 +91,7 @@ spec.validate()?;
 
 | crate | role |
 |---|---|
-| `core` | adapter trait, layouts, ISO/disk/hybrid targets, QEMU harness, helper protocol |
+| `core` | adapter trait, OS metadata, layouts, ISO/disk/hybrid targets, QEMU harness, helper protocol |
 | `cli` | `janus` command |
 | `helper` | `janus-helper`, the only component that runs as root (via `pkexec`, see `packaging/`) |
 | `gui` | GPUI front end; runs as the normal user and talks to the helper |
@@ -86,15 +103,15 @@ means adding a variant and a table entry, plus any name mappings in the
 adapters; the compose, layout and target code does not change.
 
 Distributions are adapters (`ubuntu`, `debian`, `alpine`, `fedora`, `arch`, `bazzite`). An adapter fetches a
-root filesystem per architecture, configures it, installs packages and produces
+root filesystem per `(variant, arch)`, configures it, installs packages and produces
 a kernel + initramfs. Everything else is shared.
 
 ## Persistence modes
 
 * **none** – RAM overlay, resets on reboot.
-* **data-only** – a labelled `persistence` volume keeps `/home`, shared by every architecture.
-* **full** – shared `/home` plus a `persist-<arch>` overlay for `/etc /usr /var /opt`.
-* **installed** – a writable root partition per architecture and a shared `/home` (disk outputs only).
+* **data-only** – a labelled `persistence` volume keeps `/home`, shared by every architecture and variant.
+* **full** – shared `/home` plus a `persist-<arch>` (or `p-<var>-<arch>` for multi-variant media) overlay for `/etc /usr /var /opt`.
+* **installed** – a writable root partition per system (`root-<arch>` or `r-<var>-<arch>`) and a shared `/home` (disk outputs only).
 
 ## Host requirements for non-native architectures
 
@@ -118,9 +135,10 @@ Also needed: `qemu-system-misc` (loongarch64, and riscv64 on distributions that 
 CI (`.github/workflows/ci.yml`) runs on every pull request and push to main: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace` on Linux. The `check-os` job repeats clippy and the tests on macOS (Apple silicon and Intel) and Windows (x86_64 and arm64), builds the release binary and checks that it starts and that `janus doctor` and `janus build` refuse cleanly, since building media needs Linux. It does not run the QEMU end-to-end scripts below, which need root, firmware and fleet hosts, so those are run by hand.
 
 `cargo test` runs unit tests, including headless GPUI tests covering all six
-distributions (including Fedora, Arch, and Bazzite architecture gating), while `python3 -m unittest discover -s scripts/release` tests changelog/asset link verification and packaging manifest generation. `scripts/e2e.sh`
+distributions (including Fedora, Arch, and Bazzite architecture and variant gating), OS metadata parsing, and release script tests via `python3 -m unittest discover -s scripts/release` checking manifest-driven release notes, OS version slugs, and asset verification. `scripts/e2e.sh`
 builds media and boots them under QEMU on amd64 and arm64
-(`DISTRO=ubuntu|debian|alpine|fedora|arch scripts/e2e.sh all`, plus Bazzite `amd64` UEFI/BIOS and `data-only`/`full` persistence disk boots; needs root and the tools `janus doctor` lists).
+(`DISTRO=ubuntu|debian|alpine|fedora|arch [VARIANT=desktop] scripts/e2e.sh all`, plus Bazzite `amd64` UEFI/BIOS and `data-only`/`full` persistence disk boots; needs root and the tools `janus doctor` lists).
+`scripts/e2e-variants.sh` builds combined `server,desktop` multi-architecture media, checks two-level deduplication and OS metadata manifests, boots every variant via `--menu-entry`, and verifies per-variant `full` persistence isolation.
 `scripts/e2e-arch.sh <arch>` checks one added architecture alongside amd64:
 RAM-only boot, a `/home` file written on amd64 appearing on it, and its
 per-architecture overlay staying on its own volume
@@ -141,8 +159,8 @@ armhf's QEMU devices sit on virtio-mmio (Alpine's armv7 kernel has no generic PC
 `scripts/e2e-arch.sh` on both Ubuntu and Alpine.
 Building `janus-gui` needs the X11/Wayland development libraries (on Debian and Ubuntu: `libxkbcommon-dev
 libxkbcommon-x11-dev libxcb1-dev libwayland-dev libfontconfig-dev`). It was rendered under Xvfb with the
-llvmpipe software Vulkan driver and checked by eye: as a normal user it shows the distribution (ubuntu, debian,
-alpine), the six architectures, output type and persistence; as root it refuses and disables Build.
+llvmpipe software Vulkan driver and checked by eye: as a normal user it shows the distribution (`ubuntu`, `debian`,
+`alpine`, `fedora`, `arch`, `bazzite`), selectable OS variants, the six architectures, output type and persistence; as root it refuses and disables Build.
 A GUI test that drives a real build through `janus-helper` runs on request:
 `JANUS_REAL_HELPER=... JANUS_REAL_WORKDIR=... cargo test -p janus-gui -- --ignored real_helper`.
 
