@@ -4,6 +4,7 @@ pub mod alpine;
 pub mod common;
 pub mod debian;
 pub mod fedora;
+pub mod oci;
 
 use crate::adapter::OsAdapter;
 use anyhow::{bail, Result};

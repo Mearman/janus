@@ -381,6 +381,25 @@ fn write_systemd_timeouts(rootfs: &Path) -> Result<()> {
     Ok(())
 }
 
+pub(crate) fn has_systemd_unit(rootfs: &Path, unit: &str) -> bool {
+    [
+        "usr/lib/systemd/system",
+        "lib/systemd/system",
+        "etc/systemd/system",
+    ]
+    .iter()
+    .any(|dir| {
+        let p = rootfs.join(dir).join(unit);
+        match fs::symlink_metadata(&p) {
+            Ok(m) if m.file_type().is_symlink() => fs::read_link(&p)
+                .map(|t| t != Path::new("/dev/null"))
+                .unwrap_or(false),
+            Ok(_) => true,
+            Err(_) => false,
+        }
+    })
+}
+
 /// Shared live configuration for systemd-based distributions (hostname, wired DHCP,
 /// passwordless `user:live` in `admin_group`, serial autologin, and optional self-test).
 pub fn configure_systemd_live(
@@ -396,19 +415,37 @@ pub fn configure_systemd_live(
     )?;
     write_systemd_timeouts(rootfs)?;
 
-    // DHCP on any wired interface via systemd-networkd.
-    let net = rootfs.join("etc/systemd/network");
-    fs::create_dir_all(&net)?;
-    fs::write(
-        net.join("20-wired.network"),
-        "[Match]\nName=en* eth*\n\n[Network]\nDHCP=yes\n",
-    )?;
+    let mut enable_units: Vec<&str> = Vec::new();
+    if has_systemd_unit(rootfs, "systemd-networkd.service") {
+        // DHCP on any wired interface via systemd-networkd.
+        let net = rootfs.join("etc/systemd/network");
+        fs::create_dir_all(&net)?;
+        fs::write(
+            net.join("20-wired.network"),
+            "[Match]\nName=en* eth*\n\n[Network]\nDHCP=yes\n",
+        )?;
+        enable_units.push("systemd-networkd.service");
+    } else if has_systemd_unit(rootfs, "NetworkManager.service") {
+        enable_units.push("NetworkManager.service");
+    }
+    if has_systemd_unit(rootfs, "systemd-resolved.service") {
+        enable_units.push("systemd-resolved.service");
+    }
 
     let ch = Chroot::enter(ctx.runner, ctx.rep, rootfs)?;
     if ch.run("id", &["user"]).is_err() {
         ch.run(
             "useradd",
-            &["-m", "-s", "/bin/bash", "-G", admin_group, "user"],
+            &[
+                "-m",
+                "-d",
+                "/home/user",
+                "-s",
+                "/bin/bash",
+                "-G",
+                admin_group,
+                "user",
+            ],
         )?;
     }
     ch.run("sh", &["-c", "echo 'user:live' | chpasswd"])?;
@@ -417,14 +454,11 @@ pub fn configure_systemd_live(
     let sudo_rule = sudoers.join("90-janus");
     fs::write(&sudo_rule, "user ALL=(ALL) NOPASSWD:ALL\n")?;
     set_mode(&sudo_rule, 0o440)?;
-    ch.run(
-        "systemctl",
-        &[
-            "enable",
-            "systemd-networkd.service",
-            "systemd-resolved.service",
-        ],
-    )?;
+    if !enable_units.is_empty() {
+        let mut args = vec!["enable"];
+        args.extend(enable_units);
+        ch.run("systemctl", &args)?;
+    }
 
     // Auto-login on the serial console the hypervisor/firmware exposes.
     let getty = rootfs.join(format!(
@@ -648,6 +682,31 @@ mod tests {
         let conf = fs::read_to_string(dir.join("etc/systemd/system.conf.d/90-janus.conf")).unwrap();
         assert!(conf.contains("DefaultDeviceTimeoutSec=180s"));
         assert!(conf.contains("DefaultTimeoutStartSec=180s"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn detects_systemd_network_units_and_ignores_masked() {
+        let dir = temp_dir("systemd-units");
+        let sys_usr = dir.join("usr/lib/systemd/system");
+        let sys_lib = dir.join("lib/systemd/system");
+        fs::create_dir_all(&sys_usr).unwrap();
+        fs::create_dir_all(&sys_lib).unwrap();
+
+        assert!(!has_systemd_unit(&dir, "systemd-networkd.service"));
+        assert!(!has_systemd_unit(&dir, "NetworkManager.service"));
+
+        fs::write(sys_usr.join("NetworkManager.service"), "[Unit]\n").unwrap();
+        fs::write(sys_lib.join("systemd-resolved.service"), "[Unit]\n").unwrap();
+        assert!(has_systemd_unit(&dir, "NetworkManager.service"));
+        assert!(has_systemd_unit(&dir, "systemd-resolved.service"));
+
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink("/dev/null", sys_usr.join("systemd-networkd.service"))
+                .unwrap();
+            assert!(!has_systemd_unit(&dir, "systemd-networkd.service"));
+        }
         let _ = fs::remove_dir_all(&dir);
     }
 }
