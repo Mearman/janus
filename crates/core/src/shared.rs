@@ -6,14 +6,15 @@
 
 use anyhow::{Context, Result};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, Metadata};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-/// Files smaller than this are never shared: each costs a line in the exclude list and a lookup
-/// at mount time, for a saving below one squashfs block.
-pub const MIN_SHARED_BYTES: u64 = 128 * 1024;
+/// Files smaller than this (16 KiB) are never split into shared layers: each costs a line
+/// in the exclude list and a lookup at mount time, while files >= 16 KiB cover compressed
+/// firmware blobs, kernel modules, and shared desktop/system libraries cleanly.
+pub const MIN_SHARED_BYTES: u64 = 16 * 1024;
 
 /// What must match, besides the content, for two files to be one shared file: the size, the
 /// permission bits and the owner.
@@ -74,6 +75,16 @@ fn digest(path: &Path) -> Result<[u8; 32]> {
 ///
 /// With fewer than two roots nothing is shared and the result is empty.
 pub fn shared_files(roots: &[&Path], skip: &[&str]) -> Result<Vec<PathBuf>> {
+    shared_files_excluding(roots, skip, &BTreeSet::new())
+}
+
+/// Like [`shared_files`], omitting any relative paths already present in `exclude` (used by
+/// multi-level squashfs deduplication so a file is emitted in at most one shared layer).
+pub fn shared_files_excluding(
+    roots: &[&Path],
+    skip: &[&str],
+    exclude: &BTreeSet<PathBuf>,
+) -> Result<Vec<PathBuf>> {
     let Some((first, rest)) = roots.split_first() else {
         return Ok(Vec::new());
     };
@@ -81,6 +92,9 @@ pub fn shared_files(roots: &[&Path], skip: &[&str]) -> Result<Vec<PathBuf>> {
         return Ok(Vec::new());
     }
     let mut survivors = candidates(first, skip)?;
+    if !exclude.is_empty() {
+        survivors.retain(|path, _| !exclude.contains(path));
+    }
     for root in rest {
         let others = candidates(root, skip)?;
         survivors.retain(|path, id| others.get(path) == Some(id));
@@ -210,5 +224,18 @@ mod tests {
         fs::set_permissions(b.0.join("bin/modal"), fs::Permissions::from_mode(0o644)).unwrap();
         let got = shared_files(&[&a.0, &b.0], &[]).unwrap();
         assert_eq!(got, vec![PathBuf::from("bin/real")]);
+    }
+
+    #[test]
+    fn excluded_paths_are_omitted_from_next_level() {
+        let (a, b) = (Tree::new("excl-a"), Tree::new("excl-b"));
+        for t in [&a, &b] {
+            t.file("usr/share/global.bin", &big(1));
+            t.file("usr/lib/per-arch.so", &big(2));
+        }
+        let mut excl = BTreeSet::new();
+        excl.insert(PathBuf::from("usr/share/global.bin"));
+        let got = shared_files_excluding(&[&a.0, &b.0], &[], &excl).unwrap();
+        assert_eq!(got, vec![PathBuf::from("usr/lib/per-arch.so")]);
     }
 }

@@ -352,7 +352,7 @@ impl Render for JanusApp {
         let problems = self.form.problems();
         let can_start = problems.is_empty() && !running && !self.root_blocked;
 
-        // Distribution + architectures.
+        // Distribution + variants + architectures.
         let distros: Vec<_> = janus_core::adapters::ids()
             .iter()
             .copied()
@@ -362,12 +362,38 @@ impl Render for JanusApp {
                     .child(d)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if !this.running() {
-                            this.form.distro = d.into();
+                            this.form.set_distro(d);
                             cx.notify();
                         }
                     }))
             })
             .collect();
+        let variants: Vec<_> = janus_core::adapters::get(&self.form.distro)
+            .map(|ad| {
+                ad.variants()
+                    .iter()
+                    .map(|v| {
+                        let sel = self.form.has_variant(v.id);
+                        let id_str = v.id;
+                        chip_style(sel, !running)(
+                            div().id(SharedString::from(format!("variant-{id_str}"))),
+                        )
+                        .child(format!("{} ({})", v.label, v.id))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if !this.running() {
+                                this.form.toggle_variant(id_str);
+                                cx.notify();
+                            }
+                        }))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let variant_help = if self.form.selected_variants().len() > 1 {
+            "Combined medium: every chosen variant shares common files and gets its own GRUB menu entry."
+        } else {
+            "Select multiple variants to combine them onto one medium."
+        };
         let archs = div()
             .flex()
             .flex_wrap()
@@ -525,6 +551,11 @@ impl Render for JanusApp {
             .w(px(560.))
             .child(
                 section("Distribution").child(div().flex().flex_wrap().gap_2().children(distros)),
+            )
+            .child(
+                section("Variants")
+                    .child(div().flex().flex_wrap().gap_2().children(variants))
+                    .child(div().text_sm().text_color(rgb(MUTED)).child(variant_help)),
             )
             .child(section("Architectures").child(archs))
             .child(output_section)

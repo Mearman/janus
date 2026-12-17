@@ -57,6 +57,9 @@ struct BuildArgs {
     /// Architectures, comma separated (amd64,arm64).
     #[arg(long, value_delimiter = ',', default_value = "amd64,arm64")]
     arch: Vec<Arch>,
+    /// OS variants to include (adapter default if omitted; repeatable or comma-separated).
+    #[arg(long, value_delimiter = ',')]
+    variant: Vec<String>,
     /// Write a hybrid ISO to this path.
     #[arg(long, conflicts_with_all = ["image", "device"])]
     iso: Option<PathBuf>,
@@ -89,6 +92,9 @@ struct BuildArgs {
     kernel_package: Option<String>,
     #[arg(long)]
     mirror: Option<String>,
+    /// Write a JSON build manifest describing OS version, variants, and built targets.
+    #[arg(long)]
+    manifest: Option<PathBuf>,
     /// Add boot-time self-test markers (for automated testing).
     #[arg(long)]
     selftest: bool,
@@ -125,6 +131,9 @@ struct TestBootArgs {
     /// Boot through legacy BIOS (SeaBIOS) instead of UEFI; amd64 and i386 only.
     #[arg(long)]
     bios: bool,
+    /// 0-based GRUB menu entry index to select over the serial console.
+    #[arg(long, default_value_t = 0)]
+    menu_entry: usize,
     /// String that must appear on the serial console; repeatable.
     #[arg(long = "expect", default_value = "JANUS-DONE")]
     expect: Vec<String>,
@@ -147,6 +156,9 @@ struct PersistArgs {
     persistence: Persistence,
     #[arg(long, value_delimiter = ',', default_value = "amd64,arm64")]
     arch: Vec<Arch>,
+    /// OS variants to create per-variant persistence volumes for (adapter default if omitted).
+    #[arg(long, value_delimiter = ',')]
+    variant: Vec<String>,
     #[arg(long, default_value_t = 64)]
     size_mib: u64,
     #[arg(long)]
@@ -164,6 +176,9 @@ struct PersistAddArgs {
     persistence: Persistence,
     #[arg(long, value_delimiter = ',', default_value = "amd64,arm64")]
     arch: Vec<Arch>,
+    /// OS variants to create per-variant persistence volumes for (adapter default if omitted).
+    #[arg(long, value_delimiter = ',')]
+    variant: Vec<String>,
     /// Size of each per-architecture volume in MiB.
     #[arg(long)]
     data_size_mib: Option<u64>,
@@ -213,7 +228,23 @@ fn run() -> Result<()> {
         Cmd::Adapters => {
             for id in janus_core::adapters::ids() {
                 let a = janus_core::adapters::get(id)?;
-                println!("{id}\t(default suite: {})", a.default_suite());
+                let def = a.default_variant();
+                let variants = a
+                    .variants()
+                    .iter()
+                    .map(|v| {
+                        if v.id == def {
+                            format!("{} [default]", v.id)
+                        } else {
+                            v.id.to_string()
+                        }
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                println!(
+                    "{id}\t(default suite: {}; variants: {variants})",
+                    a.default_suite()
+                );
             }
             Ok(())
         }
@@ -355,9 +386,11 @@ fn build(verbose: bool, a: BuildArgs) -> Result<()> {
     spec.data_size_mib = a.data_size_mib;
     spec.suite = a.suite;
     spec.archs = a.arch;
+    spec.variants = a.variant;
     spec.persistence = a.persistence;
     spec.kernel_package = a.kernel_package;
     spec.mirror = a.mirror;
+    spec.manifest = a.manifest;
     spec.selftest = a.selftest;
     spec.volume_label = a.label;
     spec.packages = a.packages;
@@ -374,6 +407,9 @@ fn build(verbose: bool, a: BuildArgs) -> Result<()> {
     if let Some(helper) = a.helper {
         // The helper validates paths strictly, so hand it absolute ones.
         spec.workdir = std::path::absolute(&spec.workdir)?;
+        if let Some(m) = spec.manifest {
+            spec.manifest = Some(std::path::absolute(m)?);
+        }
         spec.output = match spec.output {
             Output::Iso { path } => Output::Iso {
                 path: std::path::absolute(path)?,
@@ -411,6 +447,7 @@ fn test_boot(verbose: bool, a: TestBootArgs) -> Result<()> {
         disks: a.disks,
         sector_size: a.sector_size,
         bios: a.bios,
+        menu_entry: a.menu_entry,
         expect: a.expect.clone(),
         timeout: Duration::from_secs(a.timeout),
         memory_mib: a.memory,
@@ -443,14 +480,21 @@ fn persist_cmd(verbose: bool, a: PersistArgs) -> Result<()> {
         a.out_dir.join("work"),
     );
     spec.archs = a.arch.clone();
+    spec.variants = a.variant.clone();
     spec.persistence = a.persistence;
     let adapter = adapter::get(&a.distro)?;
+    let targets = adapter::SystemTarget::resolve_all(
+        adapter.as_ref(),
+        adapter.default_suite(),
+        &a.variant,
+        &a.arch,
+    )?;
     let ctx = Ctx {
         runner: &LocalRunner::default(),
         rep: &rep,
         spec: &spec,
     };
-    let vols = adapter.persistence_volumes(a.persistence, &a.arch);
+    let vols = adapter.persistence_volumes(a.persistence, &targets);
     if vols.is_empty() {
         println!("persistence mode needs no volumes");
     }
@@ -472,6 +516,7 @@ fn persist_add(verbose: bool, a: PersistAddArgs) -> Result<()> {
         a.workdir.clone(),
     );
     spec.archs = a.arch;
+    spec.variants = a.variant;
     spec.persistence = a.persistence;
     spec.data_size_mib = a.data_size_mib;
     spec.confirmed_device = a.yes_modify;

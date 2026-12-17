@@ -197,13 +197,15 @@ pub fn build(ctx: &Ctx, adapter: &dyn OsAdapter, inputs: &[ArchInput]) -> Result
 
     // 2. Roots (installed mode) and persistence volumes. The shared volume
     //    grows to fill spare space.
-    let vols = adapter.persistence_volumes(spec.persistence, &spec.archs);
+    let targets: Vec<crate::adapter::SystemTarget> =
+        inputs.iter().map(|i| i.target.clone()).collect();
+    let vols = adapter.persistence_volumes(spec.persistence, &targets);
     let each = spec.data_size_mib.unwrap_or(256);
-    let mut roots: Vec<(crate::arch::Arch, PathBuf, u64)> = Vec::new();
+    let mut roots: Vec<(crate::adapter::SystemTarget, PathBuf, u64)> = Vec::new();
     if installed {
         for inp in inputs {
             let mib = ext4_size_mib(dir_size(&inp.rootfs)) + 256;
-            roots.push((inp.arch, inp.rootfs.clone(), mib));
+            roots.push((inp.target.clone(), inp.rootfs.clone(), mib));
         }
     }
     // The BIOS boot partition is created last so every other partition keeps its number.
@@ -240,14 +242,15 @@ pub fn build(ctx: &Ctx, adapter: &dyn OsAdapter, inputs: &[ArchInput]) -> Result
         }
         None => each,
     };
-    for (arch, rootfs, mib) in &roots {
-        let label = adapter::root_label(*arch);
+    for (t, rootfs, mib) in &roots {
+        let label = t.root_label();
+        let tag = t.media_dir();
         let img = work.join(format!("{label}.img"));
         make_ext4(ctx, &img, *mib, &label, rootfs)?;
         // Write this system's fstab into the image without copying the tree.
-        let fstab = work.join(format!("fstab-{}", arch.deb()));
+        let fstab = work.join(format!("fstab-{tag}"));
         fs::write(&fstab, adapter.fstab(&label, adapter::HOME_LABEL))?;
-        let cmds = work.join(format!("debugfs-{}", arch.deb()));
+        let cmds = work.join(format!("debugfs-{tag}"));
         fs::write(
             &cmds,
             format!("rm /etc/fstab\nwrite {} /etc/fstab\n", fstab.display()),

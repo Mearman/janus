@@ -55,6 +55,8 @@ pub struct ArchInfo {
     pub name: &'static str,
     /// Name used by Debian/Ubuntu (`dpkg --print-architecture`).
     pub deb: &'static str,
+    /// Compact identifier used in qualified per-(variant, arch) ext4 volume labels (`<= 16` chars).
+    pub short: &'static str,
     /// `uname -m` as reported by a running system.
     pub machine: &'static str,
     /// `std::env::consts::ARCH` when the host itself is this architecture.
@@ -100,6 +102,7 @@ pub const INFO: [ArchInfo; 6] = [
         arch: Arch::Amd64,
         name: "amd64",
         deb: "amd64",
+        short: "amd64",
         machine: "x86_64",
         rust_arch: "x86_64",
         apk: "x86_64",
@@ -133,6 +136,7 @@ pub const INFO: [ArchInfo; 6] = [
         arch: Arch::Arm64,
         name: "arm64",
         deb: "arm64",
+        short: "arm64",
         machine: "aarch64",
         rust_arch: "aarch64",
         apk: "aarch64",
@@ -172,6 +176,7 @@ pub const INFO: [ArchInfo; 6] = [
         arch: Arch::Armhf,
         name: "armhf",
         deb: "armhf",
+        short: "armhf",
         machine: "armv7l",
         rust_arch: "arm",
         apk: "armv7",
@@ -211,6 +216,7 @@ pub const INFO: [ArchInfo; 6] = [
         arch: Arch::I386,
         name: "i386",
         deb: "i386",
+        short: "i386",
         machine: "i686",
         rust_arch: "x86",
         apk: "x86",
@@ -247,6 +253,7 @@ pub const INFO: [ArchInfo; 6] = [
         arch: Arch::Riscv64,
         name: "riscv64",
         deb: "riscv64",
+        short: "rv64",
         machine: "riscv64",
         rust_arch: "riscv64",
         apk: "riscv64",
@@ -287,6 +294,7 @@ pub const INFO: [ArchInfo; 6] = [
         arch: Arch::Loongarch64,
         name: "loongarch64",
         deb: "loong64",
+        short: "la64",
         machine: "loongarch64",
         rust_arch: "loongarch64",
         apk: "loongarch64",
@@ -375,6 +383,11 @@ impl Arch {
     /// directory and volume labels, so it stays short.
     pub fn deb(self) -> &'static str {
         self.info().deb
+    }
+
+    /// Compact identifier used in qualified per-(variant, arch) ext4 labels.
+    pub fn short(self) -> &'static str {
+        self.info().short
     }
 
     /// `uname -m` as a running system reports it.
@@ -476,6 +489,7 @@ mod tests {
         assert!(uniq(|i| i.grub_platform));
         assert!(uniq(|i| i.grub_cpu));
         assert!(uniq(|i| i.deb));
+        assert!(uniq(|i| i.short));
         assert!(uniq(|i| i.machine));
         assert!(uniq(|i| i.binfmt.name));
     }

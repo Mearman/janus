@@ -49,7 +49,11 @@ pub struct BuildSpec {
     pub distro: String,
     /// Suite/release (adapter default if omitted).
     pub suite: Option<String>,
+    /// Architecture targets (e.g. amd64, arm64).
     pub archs: Vec<Arch>,
+    /// OS variants to include (adapter default if empty). Multiple entries build a combined medium.
+    #[serde(default)]
+    pub variants: Vec<String>,
     pub output: Output,
     pub persistence: Persistence,
     /// Shared package list; applied per architecture, unavailable ones skipped.
@@ -60,6 +64,9 @@ pub struct BuildSpec {
     pub kernel_package: Option<String>,
     /// Override the package mirror (adapter default per architecture if omitted).
     pub mirror: Option<String>,
+    /// Optional path to write a JSON build manifest describing OS version and variants.
+    #[serde(default)]
+    pub manifest: Option<PathBuf>,
     /// Include boot-time self-test hooks that print markers on the serial console.
     pub selftest: bool,
     /// Volume label of the boot medium.
@@ -79,12 +86,14 @@ impl BuildSpec {
             distro: distro.into(),
             suite: None,
             archs: Arch::DEFAULT.to_vec(),
+            variants: Vec::new(),
             output,
             persistence: Persistence::None,
             packages: Vec::new(),
             workdir,
             kernel_package: None,
             mirror: None,
+            manifest: None,
             selftest: false,
             volume_label: "JANUS_LIVE".into(),
             data_size_mib: None,
@@ -101,6 +110,17 @@ impl BuildSpec {
         a.dedup();
         if a.len() != self.archs.len() {
             anyhow::bail!("duplicate architecture in list");
+        }
+        for v in &self.variants {
+            if !valid_token(v) {
+                anyhow::bail!("invalid variant '{v}'");
+            }
+        }
+        let mut vs = self.variants.clone();
+        vs.sort();
+        vs.dedup();
+        if vs.len() != self.variants.len() {
+            anyhow::bail!("duplicate variant in list");
         }
         if self.volume_label.len() > 32 || self.volume_label.is_empty() {
             anyhow::bail!("volume label must be 1-32 characters");
@@ -217,6 +237,15 @@ mod tests {
         s.suite = Some("--foo".into());
         assert!(s.validate().is_err());
         let mut s = mk();
+        s.variants = vec!["--foo".into()];
+        assert!(s.validate().is_err());
+        let mut s = mk();
+        s.variants = vec!["server".into(), "server".into()];
+        assert!(s.validate().is_err());
+        let mut s = mk();
+        s.variants = vec!["server".into(), "desktop".into()];
+        assert!(s.validate().is_ok());
+        let mut s = mk();
         s.mirror = Some("file:///etc".into());
         assert!(s.validate().is_err());
         let mut s = mk();
@@ -237,5 +266,16 @@ mod tests {
         let back: BuildSpec = serde_json::from_str(&j).unwrap();
         assert_eq!(back.output, s.output);
         assert_eq!(back.archs, s.archs);
+        assert!(back.variants.is_empty());
+        assert!(back.manifest.is_none());
+
+        // Legacy JSON missing variants/manifest deserializes cleanly.
+        let val: serde_json::Value = serde_json::from_str(&j).unwrap();
+        let mut obj = val.as_object().unwrap().clone();
+        obj.remove("variants");
+        obj.remove("manifest");
+        let legacy: BuildSpec = serde_json::from_value(serde_json::Value::Object(obj)).unwrap();
+        assert!(legacy.variants.is_empty());
+        assert!(legacy.manifest.is_none());
     }
 }

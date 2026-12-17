@@ -5,7 +5,9 @@
 //! Implements the unchanged [`OsAdapter`] trait: nothing in `core` knows about
 //! Alpine.
 
-use crate::adapter::{set_mode, BootArtifacts, Ctx, OsAdapter, PersistVolume, SyncReport};
+use crate::adapter::{
+    set_mode, BootArtifacts, Ctx, OsAdapter, PersistVolume, SyncReport, SystemTarget, VariantInfo,
+};
 use crate::adapters::common::{self, HostCa};
 use crate::arch::Arch;
 use crate::chroot::Chroot;
@@ -131,9 +133,31 @@ fn fetch_apk(
     )
 }
 
+const DESKTOP_PACKAGES: &[&str] = &[
+    "eudev",
+    "udev-init-scripts",
+    "dbus",
+    "elogind",
+    "xorg-server",
+    "xf86-input-libinput",
+    "xf86-video-fbdev",
+    "mesa-dri-gallium",
+    "xfce4",
+    "xfce4-terminal",
+    "lightdm",
+    "lightdm-gtk-greeter",
+    "adwaita-icon-theme",
+    "font-dejavu",
+    "networkmanager",
+];
+
 impl OsAdapter for Alpine {
     fn id(&self) -> &'static str {
         "alpine"
+    }
+
+    fn variants(&self) -> &'static [VariantInfo] {
+        common::SERVER_DESKTOP_VARIANTS
     }
 
     fn default_suite(&self) -> &'static str {
@@ -157,7 +181,7 @@ impl OsAdapter for Alpine {
         common::fnv1a_hex(&[common::LIVE_INIT_SH, ALPINE_INIT_TEMPLATE])
     }
 
-    fn fetch_rootfs(&self, ctx: &Ctx, arch: Arch, dest: &Path) -> Result<()> {
+    fn fetch_rootfs(&self, ctx: &Ctx, arch: Arch, variant: &str, dest: &Path) -> Result<()> {
         host::ensure_emulation(ctx.runner, ctx.rep, arch)?;
         let host_arch = host::host_arch().context("unsupported host architecture")?;
         let repo = self.repo_base(ctx);
@@ -172,19 +196,23 @@ impl OsAdapter for Alpine {
         // The static apk runs natively on the host and installs for any architecture.
         let tools = cache.join(format!("apk-tools-{}", host_arch.apk()));
         let keys = cache.join(format!("keys-{}", arch.apk()));
-        if !tools.join("sbin/apk.static").exists() {
-            let _ = fs::remove_dir_all(&tools);
-            fetch_apk(
-                ctx,
-                &repo,
-                apk_arch(host_arch),
-                "apk-tools-static",
-                &cache,
-                &tools,
-            )?;
-        }
-        if !keys.exists() {
-            fetch_apk(ctx, &repo, apk_arch(arch), "alpine-keys", &cache, &keys)?;
+        {
+            static APK_CACHE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+            let _cache_guard = APK_CACHE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            if !tools.join("sbin/apk.static").exists() {
+                let _ = fs::remove_dir_all(&tools);
+                fetch_apk(
+                    ctx,
+                    &repo,
+                    apk_arch(host_arch),
+                    "apk-tools-static",
+                    &cache,
+                    &tools,
+                )?;
+            }
+            if !keys.exists() {
+                fetch_apk(ctx, &repo, apk_arch(arch), "alpine-keys", &cache, &keys)?;
+            }
         }
 
         // apk reads trusted keys from inside the target root.
@@ -231,17 +259,26 @@ impl OsAdapter for Alpine {
                     vec!["grub-bios"]
                 } else {
                     vec![]
+                })
+                .args(if variant == "desktop" {
+                    DESKTOP_PACKAGES.to_vec()
+                } else {
+                    Vec::new()
                 }),
         )?;
         Ok(())
     }
 
-    fn configure_live(&self, ctx: &Ctx, arch: Arch, rootfs: &Path) -> Result<()> {
+    fn configure_live(&self, ctx: &Ctx, arch: Arch, variant: &str, rootfs: &Path) -> Result<()> {
         fs::write(rootfs.join("etc/hostname"), "janus\n")?;
-        fs::write(
-            rootfs.join("etc/network/interfaces"),
-            "auto lo\niface lo inet loopback\n\nauto eth0\niface eth0 inet dhcp\n",
-        )?;
+        common::write_janus_variant(rootfs, variant)?;
+        let interfaces = if variant == "desktop" {
+            // NetworkManager manages wired DHCP on desktop images.
+            "auto lo\niface lo inet loopback\n"
+        } else {
+            "auto lo\niface lo inet loopback\n\nauto eth0\niface eth0 inet dhcp\n"
+        };
+        fs::write(rootfs.join("etc/network/interfaces"), interfaces)?;
         // Consoles for serial and virtual terminals.
         let tty = arch.serial_console();
         let inittab = fs::read_to_string(rootfs.join("etc/inittab")).unwrap_or_default();
@@ -259,11 +296,24 @@ impl OsAdapter for Alpine {
         set_mode(&init_dir.join("init"), 0o755)?;
 
         let ch = Chroot::enter(ctx.runner, ctx.rep, rootfs)?;
-        for (svc, level) in [
-            ("devfs", "sysinit"),
-            ("dmesg", "sysinit"),
-            ("mdev", "sysinit"),
-            ("hwdrivers", "sysinit"),
+        let mut services: Vec<(&str, &str)> = if variant == "desktop" {
+            vec![
+                ("devfs", "sysinit"),
+                ("dmesg", "sysinit"),
+                ("udev", "sysinit"),
+                ("udev-trigger", "sysinit"),
+                ("udev-settle", "sysinit"),
+                ("hwdrivers", "sysinit"),
+            ]
+        } else {
+            vec![
+                ("devfs", "sysinit"),
+                ("dmesg", "sysinit"),
+                ("mdev", "sysinit"),
+                ("hwdrivers", "sysinit"),
+            ]
+        };
+        services.extend_from_slice(&[
             ("modules", "boot"),
             ("sysctl", "boot"),
             ("hostname", "boot"),
@@ -272,7 +322,16 @@ impl OsAdapter for Alpine {
             ("networking", "boot"),
             ("mount-ro", "shutdown"),
             ("killprocs", "shutdown"),
-        ] {
+        ]);
+        if variant == "desktop" {
+            services.extend_from_slice(&[
+                ("dbus", "default"),
+                ("elogind", "default"),
+                ("networkmanager", "default"),
+                ("lightdm", "default"),
+            ]);
+        }
+        for (svc, level) in services {
             // Adding an already-added service is not an error worth failing on.
             let _ = ch.run("rc-update", &["add", svc, level]);
         }
@@ -280,6 +339,12 @@ impl OsAdapter for Alpine {
             ch.run("adduser", &["-D", "-s", "/bin/sh", "user"])?;
         }
         ch.run("sh", &["-c", "echo 'user:live' | chpasswd"])?;
+        if variant == "desktop" {
+            for grp in ["video", "input", "audio", "netdev"] {
+                let _ = ch.run("addgroup", &["user", grp]);
+            }
+            common::configure_lightdm_autologin(rootfs, "user", Some("xfce"))?;
+        }
 
         if ctx.spec.selftest {
             let dir = rootfs.join("etc/local.d");
@@ -373,12 +438,16 @@ impl OsAdapter for Alpine {
         BootArtifacts::from_rootfs(rootfs, arch, kernel, initrd)
     }
 
-    fn live_cmdline(&self, arch: Arch, media_dir: &str, persistence: Persistence) -> String {
-        common::janus_live_cmdline(arch, media_dir, persistence, &[])
+    fn live_cmdline(&self, target: &SystemTarget, persistence: Persistence) -> String {
+        common::janus_live_cmdline(target, persistence, &[])
     }
 
-    fn persistence_volumes(&self, persistence: Persistence, archs: &[Arch]) -> Vec<PersistVolume> {
-        common::persistence_volumes(persistence, archs)
+    fn persistence_volumes(
+        &self,
+        persistence: Persistence,
+        targets: &[SystemTarget],
+    ) -> Vec<PersistVolume> {
+        common::persistence_volumes(persistence, targets)
     }
 }
 
@@ -398,7 +467,7 @@ fn first_with_prefix(dir: &Path, prefix: &str) -> Result<PathBuf> {
         .with_context(|| format!("no {prefix}* in {}", dir.display()))
 }
 
-/// Prints the same markers as the Debian self-test, using only busybox tools.
+/// Prints the same markers as the systemd self-test, using only busybox tools.
 const SELFTEST: &str = r#"#!/bin/sh
 f=/home/user/janus-test.txt
 g=/etc/janus-sysfile
@@ -408,15 +477,31 @@ if [ ! -e "$f" ]; then
     echo "written-on-$arch" > "$f" 2>/dev/null && chown user:user "$f" 2>/dev/null
 fi
 [ -e "$g" ] || echo "sys-written-on-$arch" > "$g" 2>/dev/null
+variant=default
+[ -r /etc/janus-variant ] && variant=$(cat /etc/janus-variant 2>/dev/null)
+osv=$(. /etc/os-release 2>/dev/null && printf '%s' "${PRETTY_NAME:-unknown}")
+layers=""
+for pair in "/.janus-shared:common" "/.janus-shared-arch:arch" "/.janus-shared-variant:variant"; do
+    p=${pair%%:*}; n=${pair##*:}
+    [ -e "$p" ] && layers="${layers:+$layers,}$n"
+done
 sync
 {
     echo "JANUS-BOOT-OK arch=$arch"
+    echo "JANUS-VARIANT: $variant"
+    echo "JANUS-OS-VERSION: $osv"
     echo "JANUS-HOME-SOURCE: $(mnt /home)"
     echo "JANUS-HOME-FILE: $(cat "$f" 2>/dev/null)"
     echo "JANUS-SYS-FILE: $(cat "$g" 2>/dev/null)"
     echo "JANUS-ROOT-FS: $(mnt /usr)"
     echo "JANUS-ETC-FS: $(mnt /etc)"
-    if [ -e /.janus-shared ]; then echo "JANUS-SHARED-LAYER: yes"; else echo "JANUS-SHARED-LAYER: no"; fi
+    if [ -n "$layers" ]; then
+        echo "JANUS-SHARED-LAYER: yes"
+        echo "JANUS-SHARED-LAYERS: $layers"
+    else
+        echo "JANUS-SHARED-LAYER: no"
+        echo "JANUS-SHARED-LAYERS: none"
+    fi
     echo "JANUS-DONE"
 } > /dev/console 2>&1
 "#;
@@ -448,12 +533,15 @@ mod tests {
     #[test]
     fn cmdline_uses_janus_parameters_and_the_shared_label_scheme() {
         let a = Alpine;
-        let c = a.live_cmdline(Arch::Arm64, "live-arm64", Persistence::Full);
+        assert_eq!(a.variants().len(), 2);
+        let targets =
+            SystemTarget::resolve_all(&a, "v3.25", &[], &[Arch::Amd64, Arch::Arm64]).unwrap();
+        let c = a.live_cmdline(&targets[1], Persistence::Full);
         assert!(c.contains("janus.media=/live-arm64"));
         assert!(c.contains("janus.persist=persistence,persist-arm64"));
         assert!(c.contains("console=ttyAMA0"));
         assert!(!a
-            .live_cmdline(Arch::Amd64, "live-amd64", Persistence::None)
+            .live_cmdline(&targets[0], Persistence::None)
             .contains("persist"));
     }
 
@@ -463,6 +551,14 @@ mod tests {
         // layouts built by core work unchanged.
         let a = Alpine;
         let d = crate::adapters::get("debian").unwrap();
+        let targets = SystemTarget::resolve_all(&a, "v3.25", &[], &Arch::ALL).unwrap();
+        let multi = SystemTarget::resolve_all(
+            &a,
+            "v3.25",
+            &["server".into(), "desktop".into()],
+            &Arch::ALL,
+        )
+        .unwrap();
         for mode in [
             Persistence::None,
             Persistence::DataOnly,
@@ -470,9 +566,14 @@ mod tests {
             Persistence::Installed,
         ] {
             assert_eq!(
-                a.persistence_volumes(mode, &Arch::ALL),
-                d.persistence_volumes(mode, &Arch::ALL),
+                a.persistence_volumes(mode, &targets),
+                d.persistence_volumes(mode, &targets),
                 "{mode:?}"
+            );
+            assert_eq!(
+                a.persistence_volumes(mode, &multi),
+                d.persistence_volumes(mode, &multi),
+                "{mode:?} multi"
             );
         }
     }
@@ -509,9 +610,13 @@ mod tests {
     fn selftest_prints_the_markers_the_harness_checks() {
         for m in [
             "JANUS-BOOT-OK",
+            "JANUS-VARIANT",
+            "JANUS-OS-VERSION",
             "JANUS-HOME-SOURCE",
             "JANUS-HOME-FILE",
             "JANUS-SYS-FILE",
+            "JANUS-SHARED-LAYER",
+            "JANUS-SHARED-LAYERS",
             "JANUS-DONE",
         ] {
             assert!(SELFTEST.contains(m));

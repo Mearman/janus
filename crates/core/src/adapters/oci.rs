@@ -10,7 +10,7 @@ use serde_json::Value;
 use std::collections::{HashSet, VecDeque};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, RwLock};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -313,7 +313,11 @@ fn download_one_blob(
     token_refresh_lock: &Mutex<()>,
 ) -> Result<()> {
     let url = format!("{registry}/v2/{repo}/blobs/sha256:{hex}");
-    let tmp = sha_dir.join(format!("{hex}.part"));
+    static PART_SEQ: AtomicU64 = AtomicU64::new(0);
+    let tmp = sha_dir.join(format!(
+        "{hex}.{}.part",
+        PART_SEQ.fetch_add(1, Ordering::Relaxed)
+    ));
     let final_path = sha_dir.join(hex);
 
     for attempt in 0..2 {

@@ -1,12 +1,12 @@
 //! Orchestrates a build: prepare each architecture, then write the output.
 
-use crate::adapter::{self, BootArtifacts, Ctx, OsAdapter};
-use crate::arch::Arch;
+use crate::adapter::{self, BootArtifacts, Ctx, OsAdapter, SystemTarget};
 use crate::event::{Event, Reporter};
 use crate::host;
+use crate::metadata::{self, BuildManifest, SystemManifestEntry};
 use crate::runner::Runner;
 use crate::spec::{BuildSpec, Output};
-use crate::target::common::ArchInput;
+use crate::target::common::SystemInput;
 use crate::target::{disk, iso};
 use anyhow::{bail, Context, Result};
 use std::collections::VecDeque;
@@ -14,6 +14,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
+use std::time::SystemTime;
 
 /// Everything that determines a prepared system; if it changes the cached
 /// rootfs is rebuilt.
@@ -22,21 +23,34 @@ fn fingerprint(
     adapter_id: &str,
     adapter_key: &str,
     suite: &str,
-    arch: Arch,
+    target: &SystemTarget,
 ) -> String {
     format!(
-        "{adapter_id}|{adapter_key}|{suite}|{arch}|{:?}|{:?}|{:?}|selftest={}|v2",
-        spec.packages, spec.kernel_package, spec.mirror, spec.selftest
+        "{adapter_id}|{adapter_key}|{suite}|{}|{}|{:?}|{:?}|{:?}|selftest={}|v3",
+        target.variant.id,
+        target.arch,
+        spec.packages,
+        spec.kernel_package,
+        spec.mirror,
+        spec.selftest
     )
 }
 
-fn prepare_arch(ctx: &Ctx, adapter: &dyn OsAdapter, suite: &str, arch: Arch) -> Result<ArchInput> {
+fn prepare_system(
+    ctx: &Ctx,
+    adapter: &dyn OsAdapter,
+    suite: &str,
+    target: &SystemTarget,
+    build_date: (i32, u32, u32),
+) -> Result<SystemInput> {
     let spec = ctx.spec;
-    let name = format!("{}-{suite}-{arch}", adapter.id());
+    let arch = target.arch;
+    let variant = target.variant.id;
+    let name = target.cache_name(adapter.id(), suite);
     let rootfs = spec.workdir.join("rootfs").join(&name);
     let bootdir = spec.workdir.join("boot").join(&name);
     let marker = spec.workdir.join("rootfs").join(format!("{name}.done"));
-    let fp = fingerprint(spec, adapter.id(), &adapter.cache_key(), suite, arch);
+    let fp = fingerprint(spec, adapter.id(), &adapter.cache_key(), suite, target);
 
     let cached = fs::read_to_string(&marker)
         .map(|m| m == fp)
@@ -45,11 +59,11 @@ fn prepare_arch(ctx: &Ctx, adapter: &dyn OsAdapter, suite: &str, arch: Arch) -> 
         && bootdir.join("initrd.img").exists();
     let boot = if cached {
         ctx.rep.emit(Event::Log {
-            line: format!("reusing cached {arch} system"),
+            line: format!("reusing cached {arch} ({variant}) system"),
         });
         // The expensive base is cached; the light live configuration is
         // idempotent and re-applied so changes to it take effect.
-        adapter.configure_live(ctx, arch, &rootfs)?;
+        adapter.configure_live(ctx, arch, variant, &rootfs)?;
         BootArtifacts::from_rootfs(
             &rootfs,
             arch,
@@ -62,12 +76,12 @@ fn prepare_arch(ctx: &Ctx, adapter: &dyn OsAdapter, suite: &str, arch: Arch) -> 
             fs::remove_dir_all(&rootfs)
                 .with_context(|| format!("removing {}", rootfs.display()))?;
         }
-        adapter.fetch_rootfs(ctx, arch, &rootfs)?;
-        adapter.configure_live(ctx, arch, &rootfs)?;
+        adapter.fetch_rootfs(ctx, arch, variant, &rootfs)?;
+        adapter.configure_live(ctx, arch, variant, &rootfs)?;
         let report = adapter.sync_packages(ctx, arch, &rootfs, &spec.packages)?;
         ctx.rep.emit(Event::Log {
             line: format!(
-                "{arch}: {} packages installed, {} skipped",
+                "{arch} ({variant}): {} packages installed, {} skipped",
                 report.installed.len(),
                 report.skipped.len()
             ),
@@ -76,7 +90,15 @@ fn prepare_arch(ctx: &Ctx, adapter: &dyn OsAdapter, suite: &str, arch: Arch) -> 
         fs::write(&marker, &fp)?;
         b
     };
-    Ok(ArchInput { arch, rootfs, boot })
+    let os_info = metadata::inspect_rootfs_os_version(&rootfs, adapter.id(), build_date);
+    let kernel_version = metadata::detect_rootfs_kernel_version(&rootfs);
+    Ok(SystemInput {
+        target: target.clone(),
+        rootfs,
+        boot,
+        os_info,
+        kernel_version,
+    })
 }
 
 fn run_parallel_ordered<T, U, F, P>(items: &[T], workers: usize, f: F, on_ok: P) -> Result<Vec<U>>
@@ -150,11 +172,10 @@ pub fn build(runner: &dyn Runner, rep: &dyn Reporter, spec: &BuildSpec) -> Resul
         .suite
         .clone()
         .unwrap_or_else(|| adapter.default_suite().to_string());
-    for &arch in &spec.archs {
-        adapter.supports(&suite, arch)?;
-    }
+    let targets = SystemTarget::resolve_all(adapter.as_ref(), &suite, &spec.variants, &spec.archs)?;
     let ctx = Ctx { runner, rep, spec };
-    let total = spec.archs.len() + 2;
+    let build_date = metadata::utc_date_ymd(SystemTime::now());
+    let total = targets.len() + 2;
     let stage = |i: usize, name: &str| {
         rep.emit(Event::Stage {
             index: i,
@@ -177,60 +198,122 @@ pub fn build(runner: &dyn Runner, rep: &dyn Reporter, spec: &BuildSpec) -> Resul
         host::ensure_emulation(runner, rep, arch)?;
     }
 
-    let inputs = if spec.archs.len() == 1 {
-        let arch = spec.archs[0];
-        stage(2, &format!("Preparing {arch} system"));
-        vec![prepare_arch(&ctx, adapter.as_ref(), &suite, arch)?]
+    let inputs = if targets.len() == 1 {
+        let t = &targets[0];
+        stage(
+            2,
+            &format!("Preparing {} ({}) system", t.arch, t.variant.id),
+        );
+        vec![prepare_system(
+            &ctx,
+            adapter.as_ref(),
+            &suite,
+            t,
+            build_date,
+        )?]
     } else {
-        let arch_list = spec
-            .archs
+        let summary = targets
             .iter()
-            .map(|a| a.to_string())
+            .map(|t| {
+                if t.qualified {
+                    format!("{}:{}", t.variant.id, t.arch)
+                } else {
+                    t.arch.to_string()
+                }
+            })
             .collect::<Vec<_>>()
             .join(", ");
         stage(
             2,
-            &format!("Preparing {} systems ({arch_list})", spec.archs.len()),
+            &format!("Preparing {} systems ({summary})", targets.len()),
         );
         let workers = std::thread::available_parallelism()
             .map(|n| n.get())
             .unwrap_or(2)
-            .min(spec.archs.len())
+            .min(targets.len())
             .max(1);
-        let arch_count = spec.archs.len();
+        let count = targets.len();
         run_parallel_ordered(
-            &spec.archs,
+            &targets,
             workers,
-            |&arch| {
-                prepare_arch(&ctx, adapter.as_ref(), &suite, arch)
-                    .with_context(|| format!("preparing {arch} system"))
+            |t| {
+                prepare_system(&ctx, adapter.as_ref(), &suite, t, build_date)
+                    .with_context(|| format!("preparing {} ({}) system", t.arch, t.variant.id))
             },
-            |&arch, done| {
+            |t, done| {
                 stage(
                     (2 + done).min(total - 1),
-                    &format!("Prepared {arch} ({done}/{arch_count})"),
+                    &format!("Prepared {} {} ({done}/{count})", t.variant.id, t.arch),
                 );
             },
         )?
     };
 
-    stage(spec.archs.len() + 2, "Writing output");
-    match &spec.output {
+    stage(targets.len() + 2, "Writing output");
+    let out_path = match &spec.output {
         Output::Iso { path } => {
             iso::build(&ctx, adapter.as_ref(), &inputs, path)?;
-            rep.emit(Event::Done {
-                output: path.display().to_string(),
-            });
-            Ok(path.clone())
+            path.clone()
         }
         Output::Image { .. } | Output::Device { .. } => {
-            let dest = disk::build(&ctx, adapter.as_ref(), &inputs)?;
-            rep.emit(Event::Done {
-                output: dest.display().to_string(),
-            });
-            Ok(dest)
+            disk::build(&ctx, adapter.as_ref(), &inputs)?
         }
+    };
+
+    if let Some(manifest_path) = &spec.manifest {
+        if let Some(parent) = manifest_path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let mut variants = Vec::new();
+        for inp in &inputs {
+            let v = inp.target.variant.id.to_string();
+            if !variants.contains(&v) {
+                variants.push(v);
+            }
+        }
+        let os_version = inputs
+            .first()
+            .map(|i| i.os_info.clone())
+            .unwrap_or_else(|| {
+                metadata::os_version_from_fields(
+                    &std::collections::BTreeMap::new(),
+                    None,
+                    adapter.id(),
+                    build_date,
+                )
+            });
+        let manifest = BuildManifest {
+            janus_version: env!("CARGO_PKG_VERSION").to_string(),
+            distro: adapter.id().to_string(),
+            suite,
+            variants,
+            archs: spec.archs.clone(),
+            persistence: spec.persistence,
+            output: out_path.display().to_string(),
+            output_size_bytes: fs::metadata(&out_path).map(|m| m.len()).unwrap_or(0),
+            build_date: metadata::format_date_iso(build_date),
+            os_version,
+            systems: inputs
+                .iter()
+                .map(|inp| SystemManifestEntry {
+                    variant: inp.target.variant.id.to_string(),
+                    variant_label: inp.target.variant.label.to_string(),
+                    arch: inp.target.arch,
+                    media_dir: inp.target.media_dir(),
+                    pretty_name: inp.os_info.pretty_name.clone(),
+                    version_id: inp.os_info.version_id.clone(),
+                    kernel_version: inp.kernel_version.clone(),
+                })
+                .collect(),
+        };
+        let json = serde_json::to_string_pretty(&manifest)?;
+        fs::write(manifest_path, json)?;
     }
+
+    rep.emit(Event::Done {
+        output: out_path.display().to_string(),
+    });
+    Ok(out_path)
 }
 
 #[cfg(test)]

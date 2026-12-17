@@ -3,7 +3,9 @@
 //! and `/opt` symlinks for Janus persistence, installs missing GRUB modules if
 //! needed, and generates a live initramfs with the shared `90janus` dracut module.
 
-use crate::adapter::{set_mode, BootArtifacts, Ctx, OsAdapter, PersistVolume, SyncReport};
+use crate::adapter::{
+    set_mode, BootArtifacts, Ctx, OsAdapter, PersistVolume, SyncReport, SystemTarget, VariantInfo,
+};
 use crate::adapters::common::{self, HostCa, HostResolv};
 use crate::adapters::oci::{self, OciImageRef};
 use crate::arch::Arch;
@@ -17,10 +19,46 @@ use std::path::{Path, PathBuf};
 
 const DEFAULT_REGISTRY: &str = "https://ghcr.io";
 
+pub const BAZZITE_VARIANTS: &[VariantInfo] = &[
+    VariantInfo {
+        id: "kde",
+        label: "KDE Desktop",
+        description: "Bazzite KDE Plasma desktop",
+        short_id: "kde",
+    },
+    VariantInfo {
+        id: "gnome",
+        label: "GNOME Desktop",
+        description: "Bazzite GNOME desktop",
+        short_id: "gnm",
+    },
+    VariantInfo {
+        id: "deck",
+        label: "Deck (KDE)",
+        description: "Bazzite Handheld / Steam Big Picture (KDE)",
+        short_id: "dck",
+    },
+    VariantInfo {
+        id: "deck-gnome",
+        label: "Deck (GNOME)",
+        description: "Bazzite Handheld / Steam Big Picture (GNOME)",
+        short_id: "dgn",
+    },
+];
+
 pub struct Bazzite;
 
-/// Resolve a `--suite` string and optional `--mirror` registry URL to an [`OciImageRef`].
-pub fn resolve_bazzite_image(suite: &str, mirror: Option<&str>) -> OciImageRef {
+fn bazzite_repo_for_variant(variant: &str) -> &'static str {
+    match variant {
+        "gnome" => "ublue-os/bazzite-gnome",
+        "deck" => "ublue-os/bazzite-deck",
+        "deck-gnome" => "ublue-os/bazzite-deck-gnome",
+        _ => "ublue-os/bazzite",
+    }
+}
+
+/// Resolve a `--suite` string, `--variant` id, and optional `--mirror` registry URL to an [`OciImageRef`].
+pub fn resolve_bazzite_image(suite: &str, variant: &str, mirror: Option<&str>) -> OciImageRef {
     let registry = mirror
         .unwrap_or(DEFAULT_REGISTRY)
         .trim_end_matches('/')
@@ -28,7 +66,10 @@ pub fn resolve_bazzite_image(suite: &str, mirror: Option<&str>) -> OciImageRef {
     let (repo, tag) = if suite.starts_with("bazzite") {
         (format!("ublue-os/{suite}"), "stable".to_string())
     } else {
-        ("ublue-os/bazzite".to_string(), suite.to_string())
+        (
+            bazzite_repo_for_variant(variant).to_string(),
+            suite.to_string(),
+        )
     };
     OciImageRef {
         registry,
@@ -182,6 +223,10 @@ impl OsAdapter for Bazzite {
         "stable"
     }
 
+    fn variants(&self) -> &'static [VariantInfo] {
+        BAZZITE_VARIANTS
+    }
+
     fn required_tools(&self) -> &'static [&'static str] {
         &["curl", "tar", "zstd", "gzip"]
     }
@@ -211,11 +256,11 @@ impl OsAdapter for Bazzite {
         }
     }
 
-    fn fetch_rootfs(&self, ctx: &Ctx, arch: Arch, dest: &Path) -> Result<()> {
+    fn fetch_rootfs(&self, ctx: &Ctx, arch: Arch, variant: &str, dest: &Path) -> Result<()> {
         host::ensure_emulation(ctx.runner, ctx.rep, arch)?;
 
         let suite = self.suite(ctx);
-        let image = resolve_bazzite_image(&suite, ctx.spec.mirror.as_deref());
+        let image = resolve_bazzite_image(&suite, variant, ctx.spec.mirror.as_deref());
         let (token, layers) = oci::fetch_manifest(ctx, &image, arch)?;
         let oci_cache = ctx.spec.workdir.join("cache/oci");
         let blobs = oci::download_layers(ctx, &image, token, &layers, &oci_cache)?;
@@ -247,13 +292,20 @@ impl OsAdapter for Bazzite {
         Ok(())
     }
 
-    fn configure_live(&self, ctx: &Ctx, arch: Arch, rootfs: &Path) -> Result<()> {
+    fn configure_live(&self, ctx: &Ctx, arch: Arch, variant: &str, rootfs: &Path) -> Result<()> {
         normalize_atomic_dirs(rootfs)?;
         let machine_id = rootfs.join("etc/machine-id");
         if !machine_id.exists() {
             fs::write(&machine_id, "")?;
         }
-        common::configure_systemd_live(ctx, arch, rootfs, "wheel")?;
+        let opts = common::LiveSystemOpts {
+            admin_group: "wheel",
+            variant,
+            prefer_network_manager: true,
+            graphical_target: false,
+            lightdm_session: None,
+        };
+        common::configure_systemd_live_opts(ctx, arch, rootfs, &opts)?;
         common::install_dracut_module(rootfs)?;
         Ok(())
     }
@@ -375,8 +427,8 @@ impl OsAdapter for Bazzite {
         BootArtifacts::from_rootfs(rootfs, arch, kernel, initrd)
     }
 
-    fn live_cmdline(&self, arch: Arch, media_dir: &str, persistence: Persistence) -> String {
-        common::janus_live_cmdline(arch, media_dir, persistence, &["selinux=0"])
+    fn live_cmdline(&self, target: &SystemTarget, persistence: Persistence) -> String {
+        common::janus_live_cmdline(target, persistence, &["selinux=0"])
     }
 
     fn installed_cmdline(&self, arch: Arch, root_label: &str) -> String {
@@ -386,8 +438,12 @@ impl OsAdapter for Bazzite {
         )
     }
 
-    fn persistence_volumes(&self, persistence: Persistence, archs: &[Arch]) -> Vec<PersistVolume> {
-        common::persistence_volumes(persistence, archs)
+    fn persistence_volumes(
+        &self,
+        persistence: Persistence,
+        targets: &[SystemTarget],
+    ) -> Vec<PersistVolume> {
+        common::persistence_volumes(persistence, targets)
     }
 }
 
@@ -404,16 +460,29 @@ mod tests {
 
     #[test]
     fn resolves_bazzite_suites_variants_and_custom_mirror() {
-        let def = resolve_bazzite_image("stable", None);
+        let def = resolve_bazzite_image("stable", "kde", None);
         assert_eq!(def.registry, "https://ghcr.io");
         assert_eq!(def.repo, "ublue-os/bazzite");
         assert_eq!(def.tag, "stable");
 
-        let deck = resolve_bazzite_image("bazzite-deck-gnome", None);
-        assert_eq!(deck.repo, "ublue-os/bazzite-deck-gnome");
+        let gnome = resolve_bazzite_image("stable", "gnome", None);
+        assert_eq!(gnome.repo, "ublue-os/bazzite-gnome");
+        assert_eq!(gnome.tag, "stable");
+
+        let deck = resolve_bazzite_image("stable", "deck", None);
+        assert_eq!(deck.repo, "ublue-os/bazzite-deck");
         assert_eq!(deck.tag, "stable");
 
-        let custom = resolve_bazzite_image("testing", Some("https://mirror.example.org/"));
+        let deck_gnome = resolve_bazzite_image("stable", "deck-gnome", None);
+        assert_eq!(deck_gnome.repo, "ublue-os/bazzite-deck-gnome");
+        assert_eq!(deck_gnome.tag, "stable");
+
+        // Explicit legacy suite override continues to resolve directly.
+        let legacy = resolve_bazzite_image("bazzite-deck-gnome", "kde", None);
+        assert_eq!(legacy.repo, "ublue-os/bazzite-deck-gnome");
+        assert_eq!(legacy.tag, "stable");
+
+        let custom = resolve_bazzite_image("testing", "kde", Some("https://mirror.example.org/"));
         assert_eq!(custom.registry, "https://mirror.example.org");
         assert_eq!(custom.repo, "ublue-os/bazzite");
         assert_eq!(custom.tag, "testing");
@@ -493,17 +562,37 @@ mod tests {
         let b = Bazzite;
         assert_eq!(b.id(), "bazzite");
         assert_eq!(b.default_suite(), "stable");
-        let live = b.live_cmdline(Arch::Amd64, "live-amd64", Persistence::Full);
+        assert_eq!(b.default_variant(), "kde");
+        assert_eq!(
+            b.variants().iter().map(|v| v.id).collect::<Vec<_>>(),
+            vec!["kde", "gnome", "deck", "deck-gnome"]
+        );
+
+        let def_target = SystemTarget {
+            arch: Arch::Amd64,
+            variant: BAZZITE_VARIANTS[0],
+            qualified: false,
+        };
+        let live = b.live_cmdline(&def_target, Persistence::Full);
         assert!(live.contains("janus.media=/live-amd64"));
         assert!(live.contains("janus.persist=persistence,persist-amd64"));
         assert!(live.contains("selinux=0"));
+
+        let gnm_target = SystemTarget {
+            arch: Arch::Amd64,
+            variant: BAZZITE_VARIANTS[1],
+            qualified: true,
+        };
+        let glive = b.live_cmdline(&gnm_target, Persistence::Full);
+        assert!(glive.contains("janus.media=/live-gnome-amd64"));
+        assert!(glive.contains("janus.persist=persistence,p-gnm-amd64"));
 
         let inst = b.installed_cmdline(Arch::Amd64, "root-amd64");
         assert!(inst.contains("root=LABEL=root-amd64"));
         assert!(inst.contains("selinux=0"));
 
         assert_eq!(
-            b.persistence_volumes(Persistence::Full, &[Arch::Amd64])
+            b.persistence_volumes(Persistence::Full, &[def_target])
                 .len(),
             2
         );

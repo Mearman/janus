@@ -3,7 +3,9 @@
 //! installs packages into the target chroot while skipping throwaway initramfs
 //! hooks, and generates a single live initramfs with the shared `90janus` dracut module.
 
-use crate::adapter::{BootArtifacts, Ctx, OsAdapter, PersistVolume, SyncReport};
+use crate::adapter::{
+    BootArtifacts, Ctx, OsAdapter, PersistVolume, SyncReport, SystemTarget, VariantInfo,
+};
 use crate::adapters::common::{self, HostCa, HostResolv};
 use crate::arch::Arch;
 use crate::chroot::Chroot;
@@ -15,6 +17,27 @@ use anyhow::{bail, Context, Result};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+
+const DESKTOP_PACKAGES: &[&str] = &[
+    "xorg-server",
+    "xorg-xinit",
+    "xf86-input-libinput",
+    "xf86-video-fbdev",
+    "mesa",
+    "xfce4-session",
+    "xfwm4",
+    "xfce4-panel",
+    "xfdesktop",
+    "xfce4-settings",
+    "xfce4-terminal",
+    "thunar",
+    "lightdm",
+    "lightdm-gtk-greeter",
+    "networkmanager",
+    "ttf-dejavu",
+    "adwaita-icon-theme",
+    "polkit",
+];
 
 const DEFAULT_BOOTSTRAP_MIRROR: &str = "https://geo.mirror.pkgbuild.com";
 const DEFAULT_ALARM_MIRROR: &str = "https://fl.us.mirror.archlinuxarm.org";
@@ -511,6 +534,10 @@ impl OsAdapter for ArchLinux {
         "arch"
     }
 
+    fn variants(&self) -> &'static [VariantInfo] {
+        common::SERVER_DESKTOP_VARIANTS
+    }
+
     fn default_suite(&self) -> &'static str {
         "rolling"
     }
@@ -547,7 +574,7 @@ impl OsAdapter for ArchLinux {
         }
     }
 
-    fn fetch_rootfs(&self, ctx: &Ctx, arch: Arch, dest: &Path) -> Result<()> {
+    fn fetch_rootfs(&self, ctx: &Ctx, arch: Arch, variant: &str, dest: &Path) -> Result<()> {
         host::ensure_emulation(ctx.runner, ctx.rep, arch)?;
 
         for rel in [
@@ -568,7 +595,7 @@ impl OsAdapter for ArchLinux {
             Arch::Arm64 => "archlinuxarm-keyring",
             _ => "archlinux-keyring",
         };
-        let pkgs = [
+        let mut pkgs = vec![
             "base",
             "systemd",
             "systemd-sysvcompat",
@@ -592,6 +619,9 @@ impl OsAdapter for ArchLinux {
             keyring,
             kernel,
         ];
+        if variant == "desktop" {
+            pkgs.extend_from_slice(DESKTOP_PACKAGES);
+        }
         let _skip_hooks = SkipInitramfsHooks::enable(dest)?;
         self.with_host_pacman(ctx, arch, dest, |ca, ch, cfg, cachedir| {
             let mut args = vec![
@@ -622,12 +652,17 @@ impl OsAdapter for ArchLinux {
         Ok(())
     }
 
-    fn configure_live(&self, ctx: &Ctx, arch: Arch, rootfs: &Path) -> Result<()> {
+    fn configure_live(&self, ctx: &Ctx, arch: Arch, variant: &str, rootfs: &Path) -> Result<()> {
         let machine_id = rootfs.join("etc/machine-id");
         if !machine_id.exists() {
             fs::write(&machine_id, "")?;
         }
-        common::configure_systemd_live(ctx, arch, rootfs, "wheel")?;
+        let opts = if variant == "desktop" {
+            common::LiveSystemOpts::desktop("wheel", variant, Some("xfce"))
+        } else {
+            common::LiveSystemOpts::server("wheel")
+        };
+        common::configure_systemd_live_opts(ctx, arch, rootfs, &opts)?;
         common::install_dracut_module(rootfs)?;
         Ok(())
     }
@@ -739,8 +774,8 @@ impl OsAdapter for ArchLinux {
         BootArtifacts::from_rootfs(rootfs, arch, kernel, initrd)
     }
 
-    fn live_cmdline(&self, arch: Arch, media_dir: &str, persistence: Persistence) -> String {
-        common::janus_live_cmdline(arch, media_dir, persistence, &[])
+    fn live_cmdline(&self, target: &SystemTarget, persistence: Persistence) -> String {
+        common::janus_live_cmdline(target, persistence, &[])
     }
 
     fn installed_cmdline(&self, arch: Arch, root_label: &str) -> String {
@@ -750,8 +785,12 @@ impl OsAdapter for ArchLinux {
         )
     }
 
-    fn persistence_volumes(&self, persistence: Persistence, archs: &[Arch]) -> Vec<PersistVolume> {
-        common::persistence_volumes(persistence, archs)
+    fn persistence_volumes(
+        &self,
+        persistence: Persistence,
+        targets: &[SystemTarget],
+    ) -> Vec<PersistVolume> {
+        common::persistence_volumes(persistence, targets)
     }
 }
 
@@ -878,12 +917,25 @@ mod tests {
         let a = ArchLinux;
         assert_eq!(a.id(), "arch");
         assert_eq!(a.default_suite(), "rolling");
-        let c = a.live_cmdline(Arch::Arm64, "live-arm64", Persistence::Full);
+        assert_eq!(a.variants().len(), 2);
+        let targets =
+            SystemTarget::resolve_all(&a, "rolling", &[], &[Arch::Amd64, Arch::Arm64]).unwrap();
+        let c = a.live_cmdline(&targets[1], Persistence::Full);
         assert!(c.contains("janus.media=/live-arm64"));
         assert!(c.contains("console=ttyAMA0"));
         assert!(c.contains("janus.persist=persistence,persist-arm64"));
-        let vols = a.persistence_volumes(Persistence::Full, &[Arch::Amd64, Arch::Arm64]);
+        let vols = a.persistence_volumes(Persistence::Full, &targets);
         assert_eq!(vols.len(), 3);
+        let multi = SystemTarget::resolve_all(
+            &a,
+            "rolling",
+            &["server".into(), "desktop".into()],
+            &[Arch::Amd64, Arch::Arm64],
+        )
+        .unwrap();
+        let c_desk = a.live_cmdline(&multi[3], Persistence::Full);
+        assert!(c_desk.contains("janus.media=/live-desktop-arm64"));
+        assert!(c_desk.contains("janus.persist=persistence,p-dsk-arm64"));
         let inst = a.installed_cmdline(Arch::Amd64, "root-amd64");
         assert!(inst.contains("root=LABEL=root-amd64"));
         assert!(inst.contains("loglevel=7"));

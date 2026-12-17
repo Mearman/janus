@@ -75,8 +75,16 @@ pub fn validate_request(req: &Request) -> Result<()> {
         Request::Cancel => Ok(()),
         Request::Build { spec } => {
             spec.validate()?;
-            adapter::get(&spec.distro)?;
+            let ad = adapter::get(&spec.distro)?;
+            let suite = spec
+                .suite
+                .clone()
+                .unwrap_or_else(|| ad.default_suite().to_string());
+            adapter::SystemTarget::resolve_all(ad.as_ref(), &suite, &spec.variants, &spec.archs)?;
             safe_path(&spec.workdir).context("work directory")?;
+            if let Some(m) = &spec.manifest {
+                safe_path(m).context("manifest path")?;
+            }
             match &spec.output {
                 Output::Iso { path } | Output::Image { path, .. } => {
                     safe_path(path).context("output path")?
@@ -96,7 +104,12 @@ pub fn validate_request(req: &Request) -> Result<()> {
         }
         Request::PersistAdd { spec, target, .. } => {
             spec.validate()?;
-            adapter::get(&spec.distro)?;
+            let ad = adapter::get(&spec.distro)?;
+            let suite = spec
+                .suite
+                .clone()
+                .unwrap_or_else(|| ad.default_suite().to_string());
+            adapter::SystemTarget::resolve_all(ad.as_ref(), &suite, &spec.variants, &spec.archs)?;
             safe_path(&spec.workdir).context("work directory")?;
             if target.starts_with("/dev/") {
                 if target
@@ -346,6 +359,16 @@ mod tests {
             path: "/home/me/x.iso".into(),
         });
         s.persistence = Persistence::Installed;
+        assert!(validate_request(&Request::Build { spec: s }).is_err());
+        let mut s = spec(Output::Iso {
+            path: "/home/me/x.iso".into(),
+        });
+        s.variants = vec!["nonexistent".into()];
+        assert!(validate_request(&Request::Build { spec: s }).is_err());
+        let mut s = spec(Output::Iso {
+            path: "/home/me/x.iso".into(),
+        });
+        s.manifest = Some("/etc/shadow".into());
         assert!(validate_request(&Request::Build { spec: s }).is_err());
     }
 

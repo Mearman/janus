@@ -2,7 +2,7 @@
 //! kernel command lines, zboot unpacking, chroot CA/DNS guards, systemd
 //! live configuration, and the 90janus dracut module.
 
-use crate::adapter::{set_mode, Ctx, PersistVolume};
+use crate::adapter::{set_mode, Ctx, PersistVolume, SystemTarget, VariantInfo};
 use crate::arch::Arch;
 use crate::chroot::Chroot;
 use crate::runner::Cmd;
@@ -13,8 +13,24 @@ use std::fs::{self, File};
 use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
 
-/// Label of the persistence volume shared by every architecture.
+/// Label of the persistence volume shared by every architecture and variant.
 pub const SHARED_LABEL: &str = "persistence";
+
+/// Standard two-variant offering (`server` + `desktop`) shared by traditional distros.
+pub const SERVER_DESKTOP_VARIANTS: &[VariantInfo] = &[
+    VariantInfo {
+        id: "server",
+        label: "Server",
+        description: "Minimal headless system",
+        short_id: "srv",
+    },
+    VariantInfo {
+        id: "desktop",
+        label: "Desktop",
+        description: "Graphical desktop (XFCE + LightDM)",
+        short_id: "dsk",
+    },
+];
 
 /// Shared POSIX `sh` live-boot helpers (`janus_mount_live`, etc.).
 pub const LIVE_INIT_SH: &str = include_str!("live_init.sh");
@@ -22,16 +38,20 @@ const DRACUT_MODULE_SETUP: &str = include_str!("dracut/module-setup.sh");
 const DRACUT_PARSE_JANUS: &str = include_str!("dracut/parse-janus.sh");
 const DRACUT_MOUNT_JANUS: &str = include_str!("dracut/mount-janus.sh");
 
-/// Label of the per-architecture persistence volume.
+/// Label of the per-architecture persistence volume (legacy unqualified helper).
 pub fn arch_label(arch: Arch) -> String {
     format!("persist-{}", arch.deb())
 }
 
-/// Persistence volumes matching the shared `persistence.conf` scheme.
-pub fn persistence_volumes(persistence: Persistence, archs: &[Arch]) -> Vec<PersistVolume> {
+/// Persistence volumes matching the shared `persistence.conf` scheme across `targets`.
+pub fn persistence_volumes(
+    persistence: Persistence,
+    targets: &[SystemTarget],
+) -> Vec<PersistVolume> {
     let shared = PersistVolume {
         label: SHARED_LABEL.into(),
         arch: None,
+        variant: None,
         conf_name: "persistence.conf".into(),
         conf: "/home\n".into(),
     };
@@ -40,12 +60,13 @@ pub fn persistence_volumes(persistence: Persistence, archs: &[Arch]) -> Vec<Pers
         Persistence::DataOnly => vec![shared],
         Persistence::Full => {
             let mut v = vec![shared];
-            for &a in archs {
+            for t in targets {
                 v.push(PersistVolume {
-                    label: arch_label(a),
-                    arch: Some(a),
+                    label: t.persist_label(),
+                    arch: Some(t.arch),
+                    variant: Some(t.variant.id.into()),
                     conf_name: "persistence.conf".into(),
-                    // Per-architecture system directories; /home is shared.
+                    // Per-system directories; /home is shared.
                     conf: "/etc union\n/usr union\n/var union\n/opt union\n".into(),
                 });
             }
@@ -57,20 +78,20 @@ pub fn persistence_volumes(persistence: Persistence, archs: &[Arch]) -> Vec<Pers
 /// Kernel command line for adapters booted by `live_init.sh` (`janus.media=`,
 /// `janus.persist=`), plus any distribution-specific extra parameters.
 pub fn janus_live_cmdline(
-    arch: Arch,
-    media_dir: &str,
+    target: &SystemTarget,
     persistence: Persistence,
     extra: &[&str],
 ) -> String {
+    let media_dir = target.media_dir();
     let mut c = format!(
         "janus.media=/{media_dir} console=tty0 console={}",
-        arch.serial_console()
+        target.arch.serial_console()
     );
     match persistence {
         Persistence::DataOnly => c.push_str(&format!(" janus.persist={SHARED_LABEL}")),
         Persistence::Full => c.push_str(&format!(
             " janus.persist={SHARED_LABEL},{}",
-            arch_label(arch)
+            target.persist_label()
         )),
         Persistence::None | Persistence::Installed => {}
     }
@@ -400,6 +421,106 @@ pub(crate) fn has_systemd_unit(rootfs: &Path, unit: &str) -> bool {
     })
 }
 
+/// Options controlling live system desktop/network setup in systemd-based roots.
+pub struct LiveSystemOpts<'a> {
+    pub admin_group: &'a str,
+    pub variant: &'a str,
+    pub prefer_network_manager: bool,
+    pub graphical_target: bool,
+    pub lightdm_session: Option<&'a str>,
+}
+
+impl<'a> LiveSystemOpts<'a> {
+    pub fn server(admin_group: &'a str) -> Self {
+        Self {
+            admin_group,
+            variant: "server",
+            prefer_network_manager: false,
+            graphical_target: false,
+            lightdm_session: None,
+        }
+    }
+
+    pub fn desktop(
+        admin_group: &'a str,
+        variant: &'a str,
+        lightdm_session: Option<&'a str>,
+    ) -> Self {
+        Self {
+            admin_group,
+            variant,
+            prefer_network_manager: true,
+            graphical_target: true,
+            lightdm_session,
+        }
+    }
+}
+
+/// Record the active variant name inside the rootfs for runtime inspection and self-test markers.
+pub fn write_janus_variant(rootfs: &Path, variant: &str) -> Result<()> {
+    let etc = rootfs.join("etc");
+    fs::create_dir_all(&etc)?;
+    fs::write(etc.join("janus-variant"), format!("{variant}\n"))?;
+    Ok(())
+}
+
+/// Write a LightDM drop-in enabling passwordless autologin for `user` into `session`.
+pub fn configure_lightdm_autologin(rootfs: &Path, user: &str, session: Option<&str>) -> Result<()> {
+    let dir = rootfs.join("etc/lightdm/lightdm.conf.d");
+    fs::create_dir_all(&dir)?;
+    let mut conf = format!("[Seat:*]\nautologin-user={user}\nautologin-user-timeout=0\n");
+    if let Some(s) = session {
+        conf.push_str(&format!("user-session={s}\n"));
+    }
+    fs::write(dir.join("50-janus-autologin.conf"), conf)?;
+    Ok(())
+}
+
+/// Point `/etc/systemd/system/default.target` at `graphical.target` when `graphical` is true.
+pub fn set_systemd_default_target(rootfs: &Path, graphical: bool) -> Result<()> {
+    if !graphical {
+        return Ok(());
+    }
+    let unit_base = if rootfs
+        .join("usr/lib/systemd/system/graphical.target")
+        .exists()
+    {
+        "/usr/lib/systemd/system"
+    } else if rootfs.join("lib/systemd/system/graphical.target").exists() {
+        "/lib/systemd/system"
+    } else {
+        "/usr/lib/systemd/system"
+    };
+    let sys_etc = rootfs.join("etc/systemd/system");
+    fs::create_dir_all(&sys_etc)?;
+    let target = sys_etc.join("default.target");
+    if fs::symlink_metadata(&target).is_ok() {
+        let _ = fs::remove_file(&target);
+    }
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(format!("{unit_base}/graphical.target"), &target)?;
+    #[cfg(not(unix))]
+    fs::write(
+        &target,
+        format!("# symlink -> {unit_base}/graphical.target\n"),
+    )?;
+    Ok(())
+}
+
+fn existing_groups(rootfs: &Path, candidates: &[&str]) -> Vec<String> {
+    let Ok(group_file) = fs::read_to_string(rootfs.join("etc/group")) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for g in candidates {
+        let prefix = format!("{g}:");
+        if group_file.lines().any(|l| l.starts_with(&prefix)) {
+            out.push((*g).to_string());
+        }
+    }
+    out
+}
+
 /// Shared live configuration for systemd-based distributions (hostname, wired DHCP,
 /// passwordless `user:live` in `admin_group`, serial autologin, and optional self-test).
 pub fn configure_systemd_live(
@@ -408,6 +529,17 @@ pub fn configure_systemd_live(
     rootfs: &Path,
     admin_group: &str,
 ) -> Result<()> {
+    configure_systemd_live_opts(ctx, arch, rootfs, &LiveSystemOpts::server(admin_group))
+}
+
+/// Shared live configuration parameterized for server or graphical desktop variants.
+pub fn configure_systemd_live_opts(
+    ctx: &Ctx,
+    arch: Arch,
+    rootfs: &Path,
+    opts: &LiveSystemOpts<'_>,
+) -> Result<()> {
+    write_janus_variant(rootfs, opts.variant)?;
     fs::write(rootfs.join("etc/hostname"), "janus\n")?;
     fs::write(
         rootfs.join("etc/hosts"),
@@ -416,7 +548,20 @@ pub fn configure_systemd_live(
     write_systemd_timeouts(rootfs)?;
 
     let mut enable_units: Vec<&str> = Vec::new();
-    if has_systemd_unit(rootfs, "systemd-networkd.service") {
+    if opts.prefer_network_manager && has_systemd_unit(rootfs, "NetworkManager.service") {
+        if rootfs
+            .join("usr/lib/NetworkManager/conf.d/10-globally-managed-devices.conf")
+            .is_file()
+        {
+            let nm_conf = rootfs.join("etc/NetworkManager/conf.d");
+            fs::create_dir_all(&nm_conf)?;
+            fs::write(
+                nm_conf.join("10-janus-managed.conf"),
+                "[keyfile]\nunmanaged-devices=none\n",
+            )?;
+        }
+        enable_units.push("NetworkManager.service");
+    } else if has_systemd_unit(rootfs, "systemd-networkd.service") {
         // DHCP on any wired interface via systemd-networkd.
         let net = rootfs.join("etc/systemd/network");
         fs::create_dir_all(&net)?;
@@ -431,6 +576,13 @@ pub fn configure_systemd_live(
     if has_systemd_unit(rootfs, "systemd-resolved.service") {
         enable_units.push("systemd-resolved.service");
     }
+    if let Some(session) = opts.lightdm_session {
+        configure_lightdm_autologin(rootfs, "user", Some(session))?;
+        if has_systemd_unit(rootfs, "lightdm.service") {
+            enable_units.push("lightdm.service");
+        }
+    }
+    set_systemd_default_target(rootfs, opts.graphical_target)?;
 
     let ch = Chroot::enter(ctx.runner, ctx.rep, rootfs)?;
     if ch.run("id", &["user"]).is_err() {
@@ -443,10 +595,32 @@ pub fn configure_systemd_live(
                 "-s",
                 "/bin/bash",
                 "-G",
-                admin_group,
+                opts.admin_group,
                 "user",
             ],
         )?;
+    }
+    if opts.graphical_target {
+        if opts.lightdm_session.is_some() {
+            // Arch's /etc/pam.d/lightdm-autologin requires the `autologin` group to exist.
+            ch.run("groupadd", &["-rf", "autologin"])?;
+        }
+        let desktop_groups = existing_groups(
+            rootfs,
+            &[
+                "video",
+                "render",
+                "audio",
+                "input",
+                "netdev",
+                "plugdev",
+                "autologin",
+            ],
+        );
+        if !desktop_groups.is_empty() {
+            let joined = desktop_groups.join(",");
+            ch.run("usermod", &["-a", "-G", &joined, "user"])?;
+        }
     }
     ch.run("sh", &["-c", "echo 'user:live' | chpasswd"])?;
     let sudoers = rootfs.join("etc/sudoers.d");
@@ -492,19 +666,35 @@ arch=$(uname -m)
 if [ ! -e "$f" ]; then
     echo "written-on-$arch" > "$f" 2>/dev/null && chown user:user "$f" 2>/dev/null
 fi
-# System-level marker: lives in /etc, which a per-architecture overlay may persist.
+# System-level marker: lives in /etc, which a per-system overlay may persist.
 g=/etc/janus-sysfile
 [ -e "$g" ] || echo "sys-written-on-$arch" > "$g" 2>/dev/null
+variant=default
+[ -r /etc/janus-variant ] && variant=$(cat /etc/janus-variant 2>/dev/null)
+osv=$(. /etc/os-release 2>/dev/null && printf '%s' "${PRETTY_NAME:-unknown}")
+layers=""
+for pair in "/.janus-shared:common" "/.janus-shared-arch:arch" "/.janus-shared-variant:variant"; do
+    p=${pair%%:*}; n=${pair##*:}
+    [ -e "$p" ] && layers="${layers:+$layers,}$n"
+done
 # The harness stops the VM abruptly, so flush before reporting.
 sync
 {
     echo "JANUS-BOOT-OK arch=$arch"
+    echo "JANUS-VARIANT: $variant"
+    echo "JANUS-OS-VERSION: $osv"
     echo "JANUS-HOME-SOURCE: $(findmnt -no SOURCE,FSTYPE /home 2>/dev/null | tr '\n' ' ')"
     echo "JANUS-HOME-FILE: $(cat "$f" 2>/dev/null)"
     echo "JANUS-SYS-FILE: $(cat "$g" 2>/dev/null)"
     echo "JANUS-ROOT-FS: $(findmnt -no FSTYPE /usr 2>/dev/null | tr '\n' ' ')"
     echo "JANUS-ETC-FS: $(findmnt -no FSTYPE /etc 2>/dev/null | tr '\n' ' ')"
-    if [ -e /.janus-shared ]; then echo "JANUS-SHARED-LAYER: yes"; else echo "JANUS-SHARED-LAYER: no"; fi
+    if [ -n "$layers" ]; then
+        echo "JANUS-SHARED-LAYER: yes"
+        echo "JANUS-SHARED-LAYERS: $layers"
+    else
+        echo "JANUS-SHARED-LAYER: no"
+        echo "JANUS-SHARED-LAYERS: none"
+    fi
     echo "JANUS-DONE"
 } > /dev/console 2>&1
 "#,
@@ -580,6 +770,8 @@ mod tests {
         for needle in [
             "janus_mount_live",
             "filesystem.squashfs",
+            "common-arch.squashfs",
+            "common-variant.squashfs",
             "common.squashfs",
             "persistence.conf",
             "union",
@@ -708,5 +900,70 @@ mod tests {
             assert!(!has_systemd_unit(&dir, "systemd-networkd.service"));
         }
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn configures_desktop_autologin_variant_and_graphical_target() {
+        let dir = temp_dir("desktop-opts");
+        fs::create_dir_all(dir.join("usr/lib/systemd/system")).unwrap();
+        fs::write(
+            dir.join("usr/lib/systemd/system/graphical.target"),
+            "[Unit]\n",
+        )
+        .unwrap();
+
+        write_janus_variant(&dir, "desktop").unwrap();
+        assert_eq!(
+            fs::read_to_string(dir.join("etc/janus-variant")).unwrap(),
+            "desktop\n"
+        );
+
+        configure_lightdm_autologin(&dir, "user", Some("xfce")).unwrap();
+        let ldm =
+            fs::read_to_string(dir.join("etc/lightdm/lightdm.conf.d/50-janus-autologin.conf"))
+                .unwrap();
+        assert!(ldm.contains("autologin-user=user"));
+        assert!(ldm.contains("user-session=xfce"));
+
+        // Non-graphical skips touching default.target
+        set_systemd_default_target(&dir, false).unwrap();
+        assert!(fs::symlink_metadata(dir.join("etc/systemd/system/default.target")).is_err());
+
+        set_systemd_default_target(&dir, true).unwrap();
+        #[cfg(unix)]
+        assert_eq!(
+            fs::read_link(dir.join("etc/systemd/system/default.target")).unwrap(),
+            PathBuf::from("/usr/lib/systemd/system/graphical.target")
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn persistence_volumes_isolate_combined_variants_and_fit_ext4_labels() {
+        let srv = SERVER_DESKTOP_VARIANTS[0];
+        let dsk = SERVER_DESKTOP_VARIANTS[1];
+        let targets: Vec<SystemTarget> = [srv, dsk]
+            .into_iter()
+            .flat_map(|v| {
+                Arch::ALL.into_iter().map(move |a| SystemTarget {
+                    arch: a,
+                    variant: v,
+                    qualified: true,
+                })
+            })
+            .collect();
+        let vols = persistence_volumes(Persistence::Full, &targets);
+        assert_eq!(vols.len(), 1 + targets.len());
+        let mut labels = std::collections::HashSet::new();
+        for v in &vols {
+            assert!(v.label.len() <= 16, "label too long: {}", v.label);
+            assert!(
+                labels.insert(v.label.clone()),
+                "duplicate label: {}",
+                v.label
+            );
+        }
+        assert!(vols.iter().any(|v| v.label == "p-srv-amd64"));
+        assert!(vols.iter().any(|v| v.label == "p-dsk-amd64"));
     }
 }

@@ -69,7 +69,13 @@ pub fn add_persistence(
     grow_to_mib: Option<u64>,
 ) -> Result<Vec<String>> {
     let spec = ctx.spec;
-    let vols = adapter.persistence_volumes(spec.persistence, &spec.archs);
+    let suite = spec
+        .suite
+        .clone()
+        .unwrap_or_else(|| adapter.default_suite().to_string());
+    let targets =
+        crate::adapter::SystemTarget::resolve_all(adapter, &suite, &spec.variants, &spec.archs)?;
+    let vols = adapter.persistence_volumes(spec.persistence, &targets);
     if vols.is_empty() {
         bail!("persistence mode needs no volumes");
     }

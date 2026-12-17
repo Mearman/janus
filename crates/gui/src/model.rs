@@ -53,6 +53,8 @@ pub fn persistence_help(p: Persistence) -> &'static str {
 #[derive(Clone, Debug)]
 pub struct Form {
     pub distro: String,
+    /// Chosen OS variants for the selected distribution.
+    pub variants: Vec<String>,
     /// Chosen architectures (any subset of [`Arch::ALL`]).
     pub chosen: Vec<Arch>,
     pub output: OutputKind,
@@ -70,8 +72,12 @@ pub struct Form {
 
 impl Form {
     pub fn new(home: &str) -> Self {
+        let default_variant = janus_core::adapters::get("ubuntu")
+            .map(|a| a.default_variant().to_string())
+            .unwrap_or_else(|_| "server".into());
         Self {
             distro: "ubuntu".into(),
+            variants: vec![default_variant],
             chosen: Arch::DEFAULT.to_vec(),
             output: OutputKind::Iso,
             persistence: Persistence::None,
@@ -81,6 +87,44 @@ impl Form {
             selected_device: None,
             confirm: String::new(),
             workdir: format!("{home}/.cache/janus"),
+        }
+    }
+
+    /// Switch distribution, keeping any chosen variants valid for it or falling back to its default.
+    pub fn set_distro(&mut self, distro: &str) {
+        self.distro = distro.into();
+        if let Ok(ad) = janus_core::adapters::get(distro) {
+            let supported = ad.variants();
+            self.variants
+                .retain(|v| supported.iter().any(|vi| vi.id == v));
+            if self.variants.is_empty() {
+                self.variants.push(ad.default_variant().to_string());
+            }
+        }
+    }
+
+    pub fn has_variant(&self, variant: &str) -> bool {
+        self.variants.iter().any(|v| v == variant)
+    }
+
+    pub fn toggle_variant(&mut self, variant: &str) {
+        if let Some(i) = self.variants.iter().position(|v| v == variant) {
+            self.variants.remove(i);
+        } else {
+            self.variants.push(variant.to_string());
+        }
+    }
+
+    /// Chosen variants ordered cleanly as advertised by the active distribution adapter.
+    pub fn selected_variants(&self) -> Vec<String> {
+        if let Ok(ad) = janus_core::adapters::get(&self.distro) {
+            ad.variants()
+                .iter()
+                .filter(|vi| self.has_variant(vi.id))
+                .map(|vi| vi.id.to_string())
+                .collect()
+        } else {
+            self.variants.clone()
         }
     }
 
@@ -164,15 +208,30 @@ impl Form {
         if self.archs().is_empty() {
             p.push("Choose at least one architecture.".to_string());
         }
+        if self.selected_variants().is_empty() {
+            p.push("Choose at least one variant.".to_string());
+        }
         if !self.persistence_allowed(self.persistence) {
             p.push("An ISO cannot use the Installed mode.".into());
         }
         // Ask the distribution up front, so an impossible choice is explained here
         // rather than after a long download.
         if let Ok(adapter) = janus_core::adapters::get(&self.distro) {
+            let vars = self.selected_variants();
+            let check_vars: Vec<String> = if vars.is_empty() {
+                vec![adapter.default_variant().to_string()]
+            } else {
+                vars
+            };
             for arch in self.archs() {
                 if let Err(e) = adapter.supports(adapter.default_suite(), arch) {
                     p.push(format!("{e}"));
+                } else {
+                    for v in &check_vars {
+                        if let Err(e) = adapter.supports_variant(adapter.default_suite(), v, arch) {
+                            p.push(format!("{e}"));
+                        }
+                    }
                 }
             }
         }
@@ -221,6 +280,7 @@ impl Form {
         };
         let mut spec = BuildSpec::new(&self.distro, output, PathBuf::from(&self.workdir));
         spec.archs = self.archs();
+        spec.variants = self.selected_variants();
         spec.persistence = self.persistence;
         spec.packages = self.package_list();
         if let Some(Output::Device { path }) = Some(&spec.output) {
@@ -328,8 +388,32 @@ mod tests {
     fn defaults_build_a_valid_iso_request() {
         let spec = form().to_spec().unwrap();
         assert_eq!(spec.archs, vec![Arch::Amd64, Arch::Arm64]);
+        assert_eq!(spec.variants, vec!["server"]);
         assert!(matches!(spec.output, Output::Iso { ref path } if path.ends_with("janus.iso")));
         assert_eq!(spec.persistence, Persistence::None);
+    }
+
+    #[test]
+    fn variants_can_be_combined_and_distro_switch_resets_invalid_ones() {
+        let mut f = form();
+        f.toggle_variant("desktop");
+        assert_eq!(f.selected_variants(), vec!["server", "desktop"]);
+        let spec = f.to_spec().unwrap();
+        assert_eq!(spec.variants, vec!["server", "desktop"]);
+
+        // Switching to bazzite replaces invalid server/desktop with bazzite's default flavor.
+        f.set_distro("bazzite");
+        assert_eq!(f.selected_variants(), vec!["kde"]);
+        f.toggle_variant("gnome");
+        assert_eq!(f.selected_variants(), vec!["kde", "gnome"]);
+
+        // Switching to fedora resets bazzite flavors to server.
+        f.set_distro("fedora");
+        assert_eq!(f.selected_variants(), vec!["server"]);
+
+        // Deselecting every variant fails validation clearly.
+        f.toggle_variant("server");
+        assert!(f.problems().iter().any(|p| p.contains("variant")));
     }
 
     #[test]
@@ -372,7 +456,7 @@ mod tests {
     #[test]
     fn any_combination_of_the_six_architectures_can_be_chosen() {
         let mut f = form();
-        f.distro = "alpine".into();
+        f.set_distro("alpine");
         f.chosen.clear();
         for a in Arch::ALL.iter().rev() {
             f.toggle_arch(*a);
@@ -388,18 +472,18 @@ mod tests {
     #[test]
     fn a_distro_that_does_not_publish_an_architecture_is_explained() {
         let mut f = form();
-        f.distro = "ubuntu".into();
+        f.set_distro("ubuntu");
         f.toggle_arch(Arch::I386);
         let problems = f.problems();
         assert!(problems.iter().any(|p| p.contains("i386")), "{problems:?}");
-        f.distro = "alpine".into();
+        f.set_distro("alpine");
         assert!(f.problems().is_empty(), "{:?}", f.problems());
     }
 
     #[test]
     fn fedora_allows_amd64_and_arm64_and_explains_unsupported_arches() {
         let mut f = form();
-        f.distro = "fedora".into();
+        f.set_distro("fedora");
         assert!(f.problems().is_empty(), "{:?}", f.problems());
         f.toggle_arch(Arch::I386);
         let problems = f.problems();
@@ -409,7 +493,7 @@ mod tests {
     #[test]
     fn arch_allows_amd64_and_arm64_and_explains_unsupported_arches() {
         let mut f = form();
-        f.distro = "arch".into();
+        f.set_distro("arch");
         assert!(f.problems().is_empty(), "{:?}", f.problems());
         f.toggle_arch(Arch::I386);
         let problems = f.problems();
@@ -419,7 +503,7 @@ mod tests {
     #[test]
     fn bazzite_allows_only_amd64_and_explains_unsupported_arches() {
         let mut f = form();
-        f.distro = "bazzite".into();
+        f.set_distro("bazzite");
         let problems = f.problems();
         assert!(problems.iter().any(|p| p.contains("arm64")), "{problems:?}");
         assert!(problems.iter().any(|p| p.contains("amd64")), "{problems:?}");

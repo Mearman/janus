@@ -65,20 +65,24 @@ janus_mount_live() {
     _jml_base=$4
     _jml_move=$5
 
-    mkdir -p "$_jml_base/ro" "$_jml_base/ro-common" "$_jml_base/rw" "$_jml_base/medium" "$_jml_base/pv" "$_jml_newroot"
+    mkdir -p "$_jml_base/ro" "$_jml_base/rw" "$_jml_base/medium" "$_jml_base/pv" "$_jml_newroot"
 
     janus_retry 30 _janus_find_medium "$_jml_media" "$_jml_base/medium" \
         || die "no device holds $_jml_media/filesystem.squashfs"
     mount -t squashfs -o ro,loop "$_jml_base/medium$_jml_media/filesystem.squashfs" "$_jml_base/ro" \
         || die "cannot mount squashfs"
 
-    # What every architecture holds identically is stored once, as a second, lower layer.
+    # Stack optional shared layers below filesystem.squashfs (leftmost lowerdir wins).
     _jml_lower="$_jml_base/ro"
-    if [ -f "$_jml_base/medium$_jml_media/common.squashfs" ]; then
-        mount -t squashfs -o ro,loop "$_jml_base/medium$_jml_media/common.squashfs" "$_jml_base/ro-common" \
-            || die "cannot mount the shared squashfs"
-        _jml_lower="$_jml_base/ro:$_jml_base/ro-common"
-    fi
+    for _jml_layer in common-arch.squashfs common-variant.squashfs common.squashfs; do
+        if [ -f "$_jml_base/medium$_jml_media/$_jml_layer" ]; then
+            _jml_mp="$_jml_base/ro-${_jml_layer%.squashfs}"
+            mkdir -p "$_jml_mp"
+            mount -t squashfs -o ro,loop "$_jml_base/medium$_jml_media/$_jml_layer" "$_jml_mp" \
+                || die "cannot mount $_jml_layer"
+            _jml_lower="$_jml_lower:$_jml_mp"
+        fi
+    done
 
     mount -t tmpfs -o mode=0755 tmpfs "$_jml_base/rw"
     mkdir -p "$_jml_base/rw/upper" "$_jml_base/rw/work"

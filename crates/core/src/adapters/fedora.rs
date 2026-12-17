@@ -2,7 +2,9 @@
 //! OCI container base tarball, installs packages via `dnf5` inside a chroot,
 //! and builds a live initramfs with the shared `90janus` dracut module.
 
-use crate::adapter::{set_mode, BootArtifacts, Ctx, OsAdapter, PersistVolume, SyncReport};
+use crate::adapter::{
+    set_mode, BootArtifacts, Ctx, OsAdapter, PersistVolume, SyncReport, SystemTarget, VariantInfo,
+};
 use crate::adapters::common::{self, HostCa, HostResolv};
 use crate::arch::Arch;
 use crate::chroot::Chroot;
@@ -15,6 +17,26 @@ use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+
+const DESKTOP_PACKAGES: &[&str] = &[
+    "xorg-x11-server-Xorg",
+    "xorg-x11-xinit",
+    "xorg-x11-drv-libinput",
+    "mesa-dri-drivers",
+    "xfce4-session",
+    "xfwm4",
+    "xfce4-panel",
+    "xfdesktop",
+    "xfce4-settings",
+    "xfce4-terminal",
+    "Thunar",
+    "lightdm",
+    "lightdm-gtk",
+    "NetworkManager",
+    "dejavu-sans-fonts",
+    "adwaita-icon-theme",
+    "polkit",
+];
 
 const DEFAULT_MIRROR: &str = "https://dl.fedoraproject.org/pub/fedora/linux";
 
@@ -606,6 +628,10 @@ impl OsAdapter for RpmFamily {
         }
     }
 
+    fn variants(&self) -> &'static [VariantInfo] {
+        common::SERVER_DESKTOP_VARIANTS
+    }
+
     fn required_tools(&self) -> &'static [&'static str] {
         &["curl", "tar", "xz", "zstd"]
     }
@@ -632,12 +658,15 @@ impl OsAdapter for RpmFamily {
         }
     }
 
-    fn fetch_rootfs(&self, ctx: &Ctx, arch: Arch, dest: &Path) -> Result<()> {
+    fn fetch_rootfs(&self, ctx: &Ctx, arch: Arch, variant: &str, dest: &Path) -> Result<()> {
         host::ensure_emulation(ctx.runner, ctx.rep, arch)?;
 
         let cache = ctx.spec.workdir.join("cache").join("fedora");
         let (_tarball_name, tarball) = self.ensure_container_base(ctx, arch, &cache)?;
-        let oci_dir = ctx.spec.workdir.join(format!("oci-fedora-{}", arch.deb()));
+        let oci_dir = ctx
+            .spec
+            .workdir
+            .join(format!("oci-fedora-{variant}-{}", arch.deb()));
         Self::unpack_container_base(ctx, &tarball, &oci_dir, dest)?;
 
         if let Some(m) = &ctx.spec.mirror {
@@ -675,6 +704,9 @@ impl OsAdapter for RpmFamily {
             }
             other => bail!("unsupported fedora architecture {other}"),
         }
+        if variant == "desktop" {
+            base_args.extend_from_slice(DESKTOP_PACKAGES);
+        }
         let mut kernel_pkgs: Vec<&str> = Vec::new();
         if let Some(k) = &ctx.spec.kernel_package {
             kernel_pkgs.push(k);
@@ -707,12 +739,17 @@ impl OsAdapter for RpmFamily {
         Ok(())
     }
 
-    fn configure_live(&self, ctx: &Ctx, arch: Arch, rootfs: &Path) -> Result<()> {
+    fn configure_live(&self, ctx: &Ctx, arch: Arch, variant: &str, rootfs: &Path) -> Result<()> {
         let machine_id = rootfs.join("etc/machine-id");
         if !machine_id.exists() {
             fs::write(&machine_id, "")?;
         }
-        common::configure_systemd_live(ctx, arch, rootfs, "wheel")?;
+        let opts = if variant == "desktop" {
+            common::LiveSystemOpts::desktop("wheel", variant, Some("xfce"))
+        } else {
+            common::LiveSystemOpts::server("wheel")
+        };
+        common::configure_systemd_live_opts(ctx, arch, rootfs, &opts)?;
         common::install_dracut_module(rootfs)?;
         Ok(())
     }
@@ -819,8 +856,8 @@ impl OsAdapter for RpmFamily {
         BootArtifacts::from_rootfs(rootfs, arch, kernel, initrd)
     }
 
-    fn live_cmdline(&self, arch: Arch, media_dir: &str, persistence: Persistence) -> String {
-        common::janus_live_cmdline(arch, media_dir, persistence, &["selinux=0"])
+    fn live_cmdline(&self, target: &SystemTarget, persistence: Persistence) -> String {
+        common::janus_live_cmdline(target, persistence, &["selinux=0"])
     }
 
     fn installed_cmdline(&self, arch: Arch, root_label: &str) -> String {
@@ -830,14 +867,19 @@ impl OsAdapter for RpmFamily {
         )
     }
 
-    fn persistence_volumes(&self, persistence: Persistence, archs: &[Arch]) -> Vec<PersistVolume> {
-        common::persistence_volumes(persistence, archs)
+    fn persistence_volumes(
+        &self,
+        persistence: Persistence,
+        targets: &[SystemTarget],
+    ) -> Vec<PersistVolume> {
+        common::persistence_volumes(persistence, targets)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::adapters::common::SERVER_DESKTOP_VARIANTS;
 
     const SAMPLE_HTML: &str = r#"
         <a href="?C=N;O=D">Name</a>
@@ -1024,15 +1066,38 @@ SHA256 (Fedora-Container-Base-Generic-45-1.4.x86_64.oci.tar.xz) = CFD51BDC8A26BC
     #[test]
     fn cmdline_and_persistence_volumes_match_contract() {
         let f = RpmFamily::fedora();
-        let c = f.live_cmdline(Arch::Arm64, "live-arm64", Persistence::Full);
+        let arm = SystemTarget {
+            arch: Arch::Arm64,
+            variant: SERVER_DESKTOP_VARIANTS[0],
+            qualified: false,
+        };
+        let c = f.live_cmdline(&arm, Persistence::Full);
         assert!(c.contains("janus.media=/live-arm64"));
         assert!(c.contains("janus.persist=persistence,persist-arm64"));
         assert!(c.contains("console=ttyAMA0"));
         assert!(c.contains("selinux=0"));
+
+        let dsk = SystemTarget {
+            arch: Arch::Amd64,
+            variant: SERVER_DESKTOP_VARIANTS[1],
+            qualified: true,
+        };
+        let dc = f.live_cmdline(&dsk, Persistence::Full);
+        assert!(dc.contains("janus.media=/live-desktop-amd64"));
+        assert!(dc.contains("janus.persist=persistence,p-dsk-amd64"));
+
         let inst = f.installed_cmdline(Arch::Amd64, "root-amd64");
         assert!(inst.contains("root=LABEL=root-amd64"));
         assert!(inst.contains("selinux=0"));
 
+        let targets: Vec<SystemTarget> = Arch::ALL
+            .into_iter()
+            .map(|arch| SystemTarget {
+                arch,
+                variant: SERVER_DESKTOP_VARIANTS[0],
+                qualified: false,
+            })
+            .collect();
         let d = crate::adapters::get("debian").unwrap();
         let a = crate::adapters::get("alpine").unwrap();
         for mode in [
@@ -1042,14 +1107,19 @@ SHA256 (Fedora-Container-Base-Generic-45-1.4.x86_64.oci.tar.xz) = CFD51BDC8A26BC
             Persistence::Installed,
         ] {
             assert_eq!(
-                f.persistence_volumes(mode, &Arch::ALL),
-                d.persistence_volumes(mode, &Arch::ALL)
+                f.persistence_volumes(mode, &targets),
+                d.persistence_volumes(mode, &targets)
             );
             assert_eq!(
-                f.persistence_volumes(mode, &Arch::ALL),
-                a.persistence_volumes(mode, &Arch::ALL)
+                f.persistence_volumes(mode, &targets),
+                a.persistence_volumes(mode, &targets)
             );
         }
+        assert_eq!(f.default_variant(), "server");
+        assert_eq!(
+            f.variants().iter().map(|v| v.id).collect::<Vec<_>>(),
+            vec!["server", "desktop"]
+        );
     }
 
     #[test]

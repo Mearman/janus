@@ -74,12 +74,92 @@ impl BootArtifacts {
     }
 }
 
+/// Metadata describing one selectable variant of an OS adapter (for example `server` or `desktop`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VariantInfo {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub description: &'static str,
+    pub short_id: &'static str,
+}
+
+/// One resolved `(variant, arch)` bootable system included in a medium.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SystemTarget {
+    pub arch: Arch,
+    pub variant: VariantInfo,
+    /// True when the build includes multiple variants or a non-default variant.
+    pub qualified: bool,
+}
+
+impl SystemTarget {
+    /// Directory (relative to medium root) holding this system's kernel, initrd, and squashfs.
+    pub fn media_dir(&self) -> String {
+        if self.qualified {
+            format!("live-{}-{}", self.variant.id, self.arch.deb())
+        } else {
+            self.arch.live_dir()
+        }
+    }
+
+    /// Subdirectory name under `workdir/rootfs` and `workdir/boot`.
+    pub fn cache_name(&self, distro: &str, suite: &str) -> String {
+        format!("{distro}-{suite}-{}-{}", self.variant.id, self.arch)
+    }
+
+    /// ext4 volume label (`<= 16` chars) for this system's `full` persistence overlay.
+    pub fn persist_label(&self) -> String {
+        if self.qualified {
+            format!("p-{}-{}", self.variant.short_id, self.arch.short())
+        } else {
+            format!("persist-{}", self.arch.deb())
+        }
+    }
+
+    /// ext4 volume label (`<= 16` chars) for this system's `installed` root partition.
+    pub fn root_label(&self) -> String {
+        if self.qualified {
+            format!("r-{}-{}", self.variant.short_id, self.arch.short())
+        } else {
+            root_label(self.arch)
+        }
+    }
+
+    /// Resolve and validate the requested `variants` x `archs` matrix for `adapter`.
+    pub fn resolve_all(
+        adapter: &dyn OsAdapter,
+        suite: &str,
+        variants: &[String],
+        archs: &[Arch],
+    ) -> Result<Vec<Self>> {
+        let resolved_variants = adapter.resolve_variants(variants)?;
+        let qualified = resolved_variants.len() > 1
+            || resolved_variants
+                .first()
+                .is_some_and(|v| v.id != adapter.default_variant());
+        let mut out = Vec::with_capacity(resolved_variants.len() * archs.len());
+        for v in &resolved_variants {
+            for &arch in archs {
+                adapter.supports_variant(suite, v.id, arch)?;
+                out.push(Self {
+                    arch,
+                    variant: *v,
+                    qualified,
+                });
+            }
+        }
+        Ok(out)
+    }
+}
+
 /// A labelled volume the boot process looks for to find persistent data.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PersistVolume {
     pub label: String,
-    /// `Some(arch)` for a volume used by one architecture only; `None` if shared.
+    /// `Some(arch)` for a volume used by one system only; `None` if shared.
     pub arch: Option<Arch>,
+    /// Variant id for a per-system volume when set; `None` if shared across variants/archs.
+    pub variant: Option<String>,
     /// Name of the config file at the volume root (e.g. `persistence.conf`).
     pub conf_name: String,
     pub conf: String,
@@ -103,10 +183,49 @@ pub trait OsAdapter: Send + Sync {
     fn id(&self) -> &'static str;
     fn default_suite(&self) -> &'static str;
 
+    /// Variants offered by this adapter (the first entry is the default when `--variant` is omitted).
+    fn variants(&self) -> &'static [VariantInfo];
+
+    fn default_variant(&self) -> &'static str {
+        self.variants()[0].id
+    }
+
+    /// Resolve a requested variant list (empty selects `default_variant()`).
+    fn resolve_variants(&self, requested: &[String]) -> Result<Vec<VariantInfo>> {
+        let supported = self.variants();
+        if requested.is_empty() {
+            let def = self.default_variant();
+            let v = supported
+                .iter()
+                .find(|v| v.id == def)
+                .copied()
+                .unwrap_or(supported[0]);
+            return Ok(vec![v]);
+        }
+        let mut resolved = Vec::with_capacity(requested.len());
+        let avail: Vec<&str> = supported.iter().map(|v| v.id).collect();
+        for req in requested {
+            let Some(v) = supported.iter().find(|v| v.id == req).copied() else {
+                anyhow::bail!(
+                    "{} has no variant '{req}' (available: {})",
+                    self.id(),
+                    avail.join(", ")
+                );
+            };
+            resolved.push(v);
+        }
+        Ok(resolved)
+    }
+
     /// Whether this distribution publishes `arch`. Checked before any work
     /// starts so an impossible build fails fast with a clear message.
     fn supports(&self, _suite: &str, _arch: Arch) -> Result<()> {
         Ok(())
+    }
+
+    /// Whether this distribution supports `(suite, variant, arch)`. Defaults to `supports(suite, arch)`.
+    fn supports_variant(&self, suite: &str, _variant: &str, arch: Arch) -> Result<()> {
+        self.supports(suite, arch)
     }
 
     /// `mksquashfs` compression options for `arch`'s live system. The default
@@ -134,12 +253,12 @@ pub trait OsAdapter: Send + Sync {
         &[]
     }
 
-    /// Create a bootable base system for `arch` in `dest` (kernel, initramfs
-    /// hooks for live boot, bootloader modules).
-    fn fetch_rootfs(&self, ctx: &Ctx, arch: Arch, dest: &Path) -> Result<()>;
+    /// Create a bootable base system for `(arch, variant)` in `dest` (kernel,
+    /// initramfs hooks for live boot, bootloader modules).
+    fn fetch_rootfs(&self, ctx: &Ctx, arch: Arch, variant: &str, dest: &Path) -> Result<()>;
 
-    /// Live-system tweaks: default user, hostname, optional self-test hooks.
-    fn configure_live(&self, ctx: &Ctx, arch: Arch, rootfs: &Path) -> Result<()>;
+    /// Live-system tweaks: default user, hostname, desktop display manager, self-test hooks.
+    fn configure_live(&self, ctx: &Ctx, arch: Arch, variant: &str, rootfs: &Path) -> Result<()>;
 
     /// Apply the shared package list for this architecture. Packages that do
     /// not exist for it must be skipped (and reported), not fatal.
@@ -160,12 +279,15 @@ pub trait OsAdapter: Send + Sync {
         out: &Path,
     ) -> Result<BootArtifacts>;
 
-    /// Kernel command line for the live system of `arch`, whose files sit in
-    /// `/<media_dir>` on the boot medium.
-    fn live_cmdline(&self, arch: Arch, media_dir: &str, persistence: Persistence) -> String;
+    /// Kernel command line for the live system of `target`.
+    fn live_cmdline(&self, target: &SystemTarget, persistence: Persistence) -> String;
 
     /// Persistence volumes this distribution's boot process expects.
-    fn persistence_volumes(&self, persistence: Persistence, archs: &[Arch]) -> Vec<PersistVolume>;
+    fn persistence_volumes(
+        &self,
+        persistence: Persistence,
+        targets: &[SystemTarget],
+    ) -> Vec<PersistVolume>;
 
     /// Kernel command line for an installed (non-live) system whose root
     /// filesystem has the label `root_label`.
