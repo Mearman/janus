@@ -407,6 +407,27 @@ mod tests {
     }
 
     #[test]
+    fn arch_allows_amd64_and_arm64_and_explains_unsupported_arches() {
+        let mut f = form();
+        f.distro = "arch".into();
+        assert!(f.problems().is_empty(), "{:?}", f.problems());
+        f.toggle_arch(Arch::I386);
+        let problems = f.problems();
+        assert!(problems.iter().any(|p| p.contains("i386")), "{problems:?}");
+    }
+
+    #[test]
+    fn bazzite_allows_only_amd64_and_explains_unsupported_arches() {
+        let mut f = form();
+        f.distro = "bazzite".into();
+        let problems = f.problems();
+        assert!(problems.iter().any(|p| p.contains("arm64")), "{problems:?}");
+        assert!(problems.iter().any(|p| p.contains("amd64")), "{problems:?}");
+        f.toggle_arch(Arch::Arm64);
+        assert!(f.problems().is_empty(), "{:?}", f.problems());
+    }
+
+    #[test]
     fn drive_writes_require_selection_and_typed_confirmation() {
         let mut f = form();
         f.set_output(OutputKind::Drive);
