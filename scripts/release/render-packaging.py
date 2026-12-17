@@ -3,7 +3,7 @@
 
     render-packaging.py VERSION CHECKSUM_DIR
 
-CHECKSUM_DIR holds the `janus-<target>.tar.gz.sha256` and `janus-<target>.zip.sha256` files of the release.
+CHECKSUM_DIR holds the `janus-<version>-<target>.tar.gz.sha256` and `janus-<version>-<target>.zip.sha256` files of the release.
 The repository is itself the tap (Formula/janus.rb) and the bucket (bucket/janus.json).
 """
 import json
@@ -21,7 +21,7 @@ def formula(version, d):
     base = f"https://github.com/{REPO}/releases/download/v{version}"
 
     def block(os_name, arch, target):
-        name = f"janus-{target}.tar.gz"
+        name = f"janus-{version}-{target}.tar.gz"
         return (
             f"    on_{arch} do\n"
             f'      url "{base}/{name}"\n'
@@ -58,8 +58,8 @@ def scoop(version, d):
     base = f"https://github.com/{REPO}/releases/download/v{version}"
 
     def arch(target):
-        name = f"janus-{target}.zip"
-        return {"url": f"{base}/{name}", "hash": digest(d, name), "extract_dir": f"janus-{target}"}
+        name = f"janus-{version}-{target}.zip"
+        return {"url": f"{base}/{name}", "hash": digest(d, name), "extract_dir": f"janus-{version}-{target}"}
 
     return {
         "version": version,
@@ -74,8 +74,14 @@ def scoop(version, d):
         "checkver": {"github": f"https://github.com/{REPO}"},
         "autoupdate": {
             "architecture": {
-                "64bit": {"url": f"https://github.com/{REPO}/releases/download/v$version/janus-x86_64-pc-windows-msvc.zip"},
-                "arm64": {"url": f"https://github.com/{REPO}/releases/download/v$version/janus-aarch64-pc-windows-msvc.zip"},
+                "64bit": {
+                    "url": f"https://github.com/{REPO}/releases/download/v$version/janus-$version-x86_64-pc-windows-msvc.zip",
+                    "extract_dir": "janus-$version-x86_64-pc-windows-msvc",
+                },
+                "arm64": {
+                    "url": f"https://github.com/{REPO}/releases/download/v$version/janus-$version-aarch64-pc-windows-msvc.zip",
+                    "extract_dir": "janus-$version-aarch64-pc-windows-msvc",
+                },
             }
         },
     }

@@ -12,19 +12,46 @@ $target = switch ($arch) {
   default { throw "janus: no release for processor architecture $arch" }
 }
 
-$base = if ($env:JANUS_VERSION) { "https://github.com/$repo/releases/download/$($env:JANUS_VERSION)" } else { "https://github.com/$repo/releases/latest/download" }
+if ($env:JANUS_VERSION) {
+  $tag = $env:JANUS_VERSION
+} else {
+  [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+  $req = [System.Net.HttpWebRequest]::Create("https://github.com/$repo/releases/latest")
+  $req.Method = "HEAD"
+  $req.AllowAutoRedirect = $true
+  $req.UserAgent = "janus-installer"
+  $resp = $req.GetResponse()
+  try {
+    $tag = ($resp.ResponseUri.AbsolutePath.TrimEnd('/') -split '/')[-1]
+  } finally {
+    $resp.Close()
+  }
+  if (-not $tag -or $tag -eq "latest" -or $tag -eq "releases") {
+    throw "janus: could not resolve latest release tag"
+  }
+}
+$ver = $tag -replace '^v', ''
+$base = "https://github.com/$repo/releases/download/$tag"
 $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ([System.Guid]::NewGuid())
 New-Item -ItemType Directory -Path $tmp | Out-Null
 try {
-  $archive = "janus-$target.zip"
-  Invoke-WebRequest "$base/$archive" -OutFile (Join-Path $tmp $archive)
+  $stem = "janus-$ver-$target"
+  $archive = "$stem.zip"
+  try {
+    Invoke-WebRequest "$base/$archive" -OutFile (Join-Path $tmp $archive)
+  } catch {
+    # Releases prior to 0.6.0 published unversioned archive filenames and directory names.
+    $stem = "janus-$target"
+    $archive = "$stem.zip"
+    Invoke-WebRequest "$base/$archive" -OutFile (Join-Path $tmp $archive)
+  }
   Invoke-WebRequest "$base/$archive.sha256" -OutFile (Join-Path $tmp "$archive.sha256")
   $expected = ((Get-Content (Join-Path $tmp "$archive.sha256")) -split " ")[0]
   $actual = (Get-FileHash (Join-Path $tmp $archive) -Algorithm SHA256).Hash
   if ($expected -ne $actual) { throw "janus: checksum mismatch for $archive" }
   Expand-Archive (Join-Path $tmp $archive) -DestinationPath $tmp
   New-Item -ItemType Directory -Force -Path $dir | Out-Null
-  Copy-Item (Join-Path $tmp "janus-$target\janus.exe") (Join-Path $dir "janus.exe") -Force
+  Copy-Item (Join-Path $tmp "$stem\janus.exe") (Join-Path $dir "janus.exe") -Force
   Write-Host "janus installed to $dir"
   if (($env:PATH -split ";") -notcontains $dir) { Write-Host "add $dir to PATH to run it" }
 } finally {

@@ -145,6 +145,8 @@ jobs:
             archs: amd64,arm64,armhf,riscv64
           - distro: fedora
             archs: amd64,arm64
+          - distro: arch
+            archs: amd64,arm64
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -244,19 +246,19 @@ jobs:
       - name: Archive
         shell: bash
         run: |
-          mkdir -p dist "stage/janus-$TARGET"
+          mkdir -p dist "stage/janus-$VERSION-$TARGET"
           ext=""; [ "${{ matrix.kind }}" = windows ] && ext=".exe"
-          cp "target/release/janus$ext" "stage/janus-$TARGET/"
+          cp "target/release/janus$ext" "stage/janus-$VERSION-$TARGET/"
           if [ "${{ matrix.kind }}" = linux ]; then
-            cp target/release/janus-helper target/release/janus-gui "stage/janus-$TARGET/"
+            cp target/release/janus-helper target/release/janus-gui "stage/janus-$VERSION-$TARGET/"
           fi
-          cp LICENSE-MIT LICENSE-APACHE README.md "stage/janus-$TARGET/"
+          cp LICENSE-MIT LICENSE-APACHE README.md "stage/janus-$VERSION-$TARGET/"
           if [ "${{ matrix.kind }}" = windows ]; then
-            (cd stage && 7z a -tzip "../dist/janus-$TARGET.zip" "janus-$TARGET" >/dev/null)
-            name="janus-$TARGET.zip"
+            (cd stage && 7z a -tzip "../dist/janus-$VERSION-$TARGET.zip" "janus-$VERSION-$TARGET" >/dev/null)
+            name="janus-$VERSION-$TARGET.zip"
           else
-            tar -czf "dist/janus-$TARGET.tar.gz" -C stage "janus-$TARGET"
-            name="janus-$TARGET.tar.gz"
+            tar -czf "dist/janus-$VERSION-$TARGET.tar.gz" -C stage "janus-$VERSION-$TARGET"
+            name="janus-$VERSION-$TARGET.tar.gz"
           fi
           (cd dist && if command -v sha256sum >/dev/null; then sha256sum "$name"; else shasum -a 256 "$name"; fi > "$name.sha256")
       - name: Linux packages (deb, rpm)
@@ -268,7 +270,7 @@ jobs:
           curl -fsSL "$base/$file" -o "$file"
           curl -fsSL "$base/checksums.txt" | grep " $file\$" | sha256sum -c -
           tar -xzf "$file" nfpm
-          export NFPM_ARCH=${{ matrix.nfpm_arch }} STAGE="$PWD/stage/janus-$TARGET"
+          export NFPM_ARCH=${{ matrix.nfpm_arch }} STAGE="$PWD/stage/janus-$VERSION-$TARGET"
           envsubst < packaging/nfpm.yaml > nfpm.rendered.yaml
           ./nfpm package --config nfpm.rendered.yaml --packager deb --target "dist/janus_${VERSION}_${NFPM_ARCH}.deb"
           ./nfpm package --config nfpm.rendered.yaml --packager rpm --target "dist/janus-${VERSION}.$(uname -m).rpm"
@@ -276,14 +278,14 @@ jobs:
         if: matrix.kind == 'macos'
         run: |
           mkdir -p pkgroot/bin
-          cp "stage/janus-$TARGET/janus" pkgroot/bin/
-          pkgbuild --root pkgroot --identifier uk.co.mearman.janus --version "$VERSION" --install-location /usr/local "dist/janus-$TARGET.pkg"
+          cp "stage/janus-$VERSION-$TARGET/janus" pkgroot/bin/
+          pkgbuild --root pkgroot --identifier uk.co.mearman.janus --version "$VERSION" --install-location /usr/local "dist/janus-$VERSION-$TARGET.pkg"
       - name: Windows installer (MSI)
         if: matrix.kind == 'windows'
         shell: pwsh
         run: |
           dotnet tool install --global wix --version $env:WIX_VERSION
-          wix build -arch ${{ matrix.wix_arch }} -d Version=$env:VERSION -d Binary="stage\janus-$env:TARGET\janus.exe" -o "dist\janus-$env:TARGET.msi" packaging\windows\janus.wxs
+          wix build -arch ${{ matrix.wix_arch }} -d Version=$env:VERSION -d Binary="stage\janus-$env:VERSION-$env:TARGET\janus.exe" -o "dist\janus-$env:VERSION-$env:TARGET.msi" packaging\windows\janus.wxs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist-${{ matrix.target }}
@@ -317,6 +319,10 @@ jobs:
             archs: amd64,arm64
             kernel: ""
             extra_tools: "zstd"
+          - distro: arch
+            archs: amd64,arm64
+            kernel: ""
+            extra_tools: "zstd"
     env:
       VERSION: ${{ needs.plan.outputs.version }}
     steps:
@@ -339,10 +345,11 @@ jobs:
           sudo mkdir -p /mnt/janus-work && sudo chown "$USER" /mnt/janus-work
           mkdir -p dist
           kernel="${{ matrix.kernel }}"
-          sudo ./target/release/janus build --distro "${{ matrix.distro }}" ${kernel:+--kernel-package "$kernel"} --arch "${{ matrix.archs }}" --iso "dist/janus-${{ matrix.distro }}.iso" --workdir /mnt/janus-work
+          iso="dist/janus-$VERSION-${{ matrix.distro }}.iso"
+          sudo ./target/release/janus build --distro "${{ matrix.distro }}" ${kernel:+--kernel-package "$kernel"} --arch "${{ matrix.archs }}" --iso "$iso" --workdir /mnt/janus-work
           sudo chown -R "$USER" dist
           ls -l dist
-          size=$(stat -c %s "dist/janus-${{ matrix.distro }}.iso")
+          size=$(stat -c %s "$iso")
           limit=$((2 * 1024 * 1024 * 1024))
           if [ "$size" -ge "$limit" ]; then echo "::error::the ISO is $size bytes, over GitHub's per-asset limit of $limit"; exit 1; fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -392,6 +399,7 @@ jobs:
           find artefacts -type f ! -name notes.md ! -name '*.wixpdb' -exec mv {} dist/ \;
           cp scripts/release/install.sh scripts/release/install.ps1 dist/
           (cd dist && sha256sum * > ../SHA256SUMS && mv ../SHA256SUMS .)
+          python3 scripts/release/semver.py verify-notes artefacts/notes/notes.md "$VERSION" dist
           python3 scripts/release/set-version.py "$VERSION"
           python3 scripts/release/render-packaging.py "$VERSION" dist
           cargo update --workspace

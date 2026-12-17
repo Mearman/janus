@@ -16,15 +16,30 @@ case "$(uname -s)-$(uname -m)" in
 esac
 
 if [ -n "${JANUS_VERSION:-}" ]; then
-  base="https://github.com/$repo/releases/download/$JANUS_VERSION"
+  tag=$JANUS_VERSION
 else
-  base="https://github.com/$repo/releases/latest/download"
+  latest_url=$(curl -fsSL -o /dev/null -w '%{url_effective}' "https://github.com/$repo/releases/latest")
+  tag=${latest_url%%\?*}
+  tag=${tag%/}
+  tag=${tag##*/}
+  if [ -z "$tag" ] || [ "$tag" = "latest" ] || [ "$tag" = "releases" ]; then
+    echo "janus: could not resolve latest release tag from $latest_url" >&2
+    exit 1
+  fi
 fi
+ver=${tag#v}
+base="https://github.com/$repo/releases/download/$tag"
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-archive="janus-$target.tar.gz"
-curl -fsSL "$base/$archive" -o "$tmp/$archive"
+stem="janus-$ver-$target"
+archive="$stem.tar.gz"
+if ! curl -fsSL "$base/$archive" -o "$tmp/$archive" 2>/dev/null; then
+  # Releases prior to 0.6.0 published unversioned archive filenames and directory names.
+  stem="janus-$target"
+  archive="$stem.tar.gz"
+  curl -fsSL "$base/$archive" -o "$tmp/$archive"
+fi
 curl -fsSL "$base/$archive.sha256" -o "$tmp/$archive.sha256"
 
 expected=$(cut -d' ' -f1 "$tmp/$archive.sha256")
@@ -41,7 +56,7 @@ fi
 mkdir -p "$dir"
 tar -xzf "$tmp/$archive" -C "$tmp"
 for bin in janus janus-helper janus-gui; do
-  [ -f "$tmp/janus-$target/$bin" ] && install -m 755 "$tmp/janus-$target/$bin" "$dir/$bin"
+  [ -f "$tmp/$stem/$bin" ] && install -m 755 "$tmp/$stem/$bin" "$dir/$bin"
 done
 echo "janus installed to $dir"
 case ":$PATH:" in *":$dir:"*) ;; *) echo "add $dir to PATH to run it" ;; esac

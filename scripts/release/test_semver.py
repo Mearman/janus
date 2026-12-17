@@ -1,4 +1,6 @@
+import tempfile
 import unittest
+from pathlib import Path
 
 import semver
 
@@ -39,11 +41,64 @@ class Notes(unittest.TestCase):
         self.assertIn("- **iso:** add bios (b2)", text)
         self.assertIn("## 0.2.0", text)
 
-    def test_includes_prebuilt_isos(self):
-        text = semver.notes("0.5.0", [("a1", "feat", None, "add multi-iso releases")])
-        self.assertIn("### Prebuilt ISOs", text)
-        for iso in ("janus-alpine.iso", "janus-debian.iso", "janus-ubuntu.iso", "janus-fedora.iso"):
-            self.assertIn(iso, text)
+    def test_includes_organized_direct_links_for_all_28_assets(self):
+        version = "0.6.0"
+        text = semver.notes(version, [("a1", "feat", None, "add arch, bazzite, and versioned releases")])
+        for heading in (
+            "### Downloads",
+            "#### Install Scripts & Checksums",
+            "#### Linux",
+            "#### macOS",
+            "#### Windows",
+            "#### Prebuilt Multi-Architecture Live ISOs",
+        ):
+            self.assertIn(heading, text)
+
+        assets = semver.release_assets(version)
+        self.assertEqual(len(assets), 28)
+        for asset in assets:
+            self.assertIn(semver.download_url(version, asset), text)
+
+    def test_verify_notes_accepts_complete_dist_and_rejects_mismatches(self):
+        version = "0.6.0"
+        notes_text = semver.notes(version, [("a1", "feat", None, "release test")])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            notes_path = root / "notes.md"
+            dist = root / "dist"
+            dist.mkdir()
+            notes_path.write_text(notes_text)
+            for asset in semver.release_assets(version):
+                (dist / asset).write_text("stub\n")
+
+            self.assertEqual(semver.verify_notes(notes_path, version, dist), [])
+
+            # Extra dist asset missing from notes fails
+            (dist / f"janus-{version}-extra.txt").write_text("x\n")
+            errs = semver.verify_notes(notes_path, version, dist)
+            self.assertTrue(any("missing direct download link" in e for e in errs), errs)
+            (dist / f"janus-{version}-extra.txt").unlink()
+
+            # Missing dist file referenced in notes fails
+            (dist / f"janus-{version}-arch.iso").unlink()
+            errs = semver.verify_notes(notes_path, version, dist)
+            self.assertTrue(any("does not exist" in e for e in errs), errs)
+            (dist / f"janus-{version}-arch.iso").write_text("stub\n")
+
+            # Unversioned asset outside exemption fails
+            (dist / "janus-linux.iso").write_text("stub\n")
+            errs = semver.verify_notes(notes_path, version, dist)
+            self.assertTrue(any("does not include version" in e for e in errs), errs)
+            (dist / "janus-linux.iso").unlink()
+
+            # Link pointing to wrong tag fails
+            bad_notes = root / "bad-notes.md"
+            bad_notes.write_text(
+                notes_text.replace(f"/download/v{version}/SHA256SUMS", "/download/v0.5.0/SHA256SUMS")
+            )
+            errs = semver.verify_notes(bad_notes, version, dist)
+            self.assertTrue(any("wrong tag" in e or "tag 'v0.5.0'" in e for e in errs), errs)
 
 
 if __name__ == "__main__":
