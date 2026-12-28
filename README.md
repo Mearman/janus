@@ -162,7 +162,7 @@ libxkbcommon-x11-dev libxcb1-dev libwayland-dev libfontconfig-dev`). It was rend
 llvmpipe software Vulkan driver and checked by eye: as a normal user it shows the distribution (`ubuntu`, `debian`,
 `alpine`, `fedora`, `arch`, `bazzite`), selectable OS variants, the six architectures, output type and persistence; as root it refuses and disables Build.
 A GUI test that drives a real build through `janus-helper` runs on request:
-`JANUS_REAL_HELPER=... JANUS_REAL_WORKDIR=... cargo test -p janus-gui -- --ignored real_helper`.
+`JANUS_REAL_HELPER=... JANUS_REAL_WORKDIR=... cargo test -p janusboot-gui -- --ignored real_helper`.
 
 ## Not covered
 
