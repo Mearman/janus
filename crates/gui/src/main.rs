@@ -9,6 +9,11 @@ use gpui::{prelude::*, px, size, App, Bounds, WindowBounds, WindowOptions};
 use gpui_platform::application;
 
 fn main() {
+    // Answered before anything needs a display, so that it works on a headless machine too.
+    if std::env::args().any(|a| a == "--version") {
+        println!("janus-gui {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
     env_logger::init();
     application().run(|cx: &mut App| {
         let bounds = Bounds::centered(None, size(px(1180.), px(820.)), cx);
