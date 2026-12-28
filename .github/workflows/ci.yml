@@ -23,7 +23,6 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  NFPM_VERSION: 2.49.2
   WIX_VERSION: 5.0.2
 
 jobs:
@@ -179,123 +178,107 @@ jobs:
           name: e2e-shared-logs-${{ matrix.distro }}
           path: /mnt/janus-work/*.log
 
-  # Decide whether the commits on main since the last tag call for a release, and which version.
+  # Work out from the commits on main since the last tag whether there is a release, and which version (sendforth.config.toml).
   plan:
     needs: check
     if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'release-dry-run')
     runs-on: ubuntu-latest
     outputs:
-      released: ${{ steps.next.outputs.released }}
-      version: ${{ steps.next.outputs.version }}
-      tag: ${{ steps.next.outputs.tag }}
+      release: ${{ steps.plan.outputs.release }}
+      matrix: ${{ steps.plan.outputs.matrix }}
+      version: ${{ steps.plan.outputs.version }}
+      tag: ${{ steps.plan.outputs.tag }}
       publish: ${{ github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && !inputs.dry_run && github.ref == 'refs/heads/main') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - id: next
-        run: python3 scripts/release/semver.py next --commits commits.json | tee -a "$GITHUB_OUTPUT"
-      - if: steps.next.outputs.released == 'true'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - uses: ExaDev/sendforth@v0
+      - run: sendforth check
+      - id: plan
+        run: sendforth plan --output plan.json --github-output
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: plan
-          path: commits.json
+          path: plan.json
 
   # Binaries and installers for every platform.
   build:
     needs: plan
-    if: needs.plan.outputs.released == 'true'
+    if: needs.plan.outputs.release == 'true'
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - { target: x86_64-unknown-linux-gnu, os: ubuntu-22.04, kind: linux, nfpm_arch: amd64 }
-          - { target: aarch64-unknown-linux-gnu, os: ubuntu-22.04-arm, kind: linux, nfpm_arch: arm64 }
-          - { target: x86_64-apple-darwin, os: macos-15-intel, kind: macos }
-          - { target: aarch64-apple-darwin, os: macos-latest, kind: macos }
-          - { target: x86_64-pc-windows-msvc, os: windows-latest, kind: windows, wix_arch: x64 }
-          - { target: aarch64-pc-windows-msvc, os: windows-11-arm, kind: windows, wix_arch: arm64 }
-    runs-on: ${{ matrix.os }}
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    runs-on: ${{ matrix.runner }}
     env:
       VERSION: ${{ needs.plan.outputs.version }}
       TARGET: ${{ matrix.target }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ExaDev/sendforth@v0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: plan
+          path: ${{ runner.temp }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: release-${{ matrix.target }}
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: '3.13'
-      - name: Set the release version
-        shell: bash
-        run: python scripts/release/set-version.py "$VERSION"
       - name: Install system libraries
-        if: matrix.kind == 'linux'
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwayland-dev libfontconfig-dev
-      - name: Build
+      - name: Build the archive and the Linux packages
         shell: bash
-        run: |
-          if [ "${{ matrix.kind }}" = linux ]; then
-            cargo build --release -p janusboot -p janusboot-helper -p janusboot-gui
-          else
-            cargo build --release -p janusboot
-          fi
-      - name: Archive
-        shell: bash
-        run: |
-          mkdir -p dist "stage/janus-$VERSION-$TARGET"
-          ext=""; [ "${{ matrix.kind }}" = windows ] && ext=".exe"
-          cp "target/release/janus$ext" "stage/janus-$VERSION-$TARGET/"
-          if [ "${{ matrix.kind }}" = linux ]; then
-            cp target/release/janus-helper target/release/janus-gui "stage/janus-$VERSION-$TARGET/"
-          fi
-          cp LICENSE-MIT LICENSE-APACHE README.md "stage/janus-$VERSION-$TARGET/"
-          if [ "${{ matrix.kind }}" = windows ]; then
-            (cd stage && 7z a -tzip "../dist/janus-$VERSION-$TARGET.zip" "janus-$VERSION-$TARGET" >/dev/null)
-            name="janus-$VERSION-$TARGET.zip"
-          else
-            tar -czf "dist/janus-$VERSION-$TARGET.tar.gz" -C stage "janus-$VERSION-$TARGET"
-            name="janus-$VERSION-$TARGET.tar.gz"
-          fi
-          (cd dist && if command -v sha256sum >/dev/null; then sha256sum "$name"; else shasum -a 256 "$name"; fi > "$name.sha256")
-      - name: Linux packages (deb, rpm)
-        if: matrix.kind == 'linux'
-        run: |
-          base="https://github.com/goreleaser/nfpm/releases/download/v$NFPM_VERSION"
-          arch=$([ "$(uname -m)" = aarch64 ] && echo arm64 || echo x86_64)
-          file="nfpm_${NFPM_VERSION}_Linux_${arch}.tar.gz"
-          curl -fsSL "$base/$file" -o "$file"
-          curl -fsSL "$base/checksums.txt" | grep " $file\$" | sha256sum -c -
-          tar -xzf "$file" nfpm
-          export NFPM_ARCH=${{ matrix.nfpm_arch }} STAGE="$PWD/stage/janus-$VERSION-$TARGET"
-          envsubst < packaging/nfpm.yaml > nfpm.rendered.yaml
-          ./nfpm package --config nfpm.rendered.yaml --packager deb --target "dist/janus_${VERSION}_${NFPM_ARCH}.deb"
-          ./nfpm package --config nfpm.rendered.yaml --packager rpm --target "dist/janus-${VERSION}.$(uname -m).rpm"
+        run: sendforth build --plan "$RUNNER_TEMP/plan.json" --build ${{ matrix.build }} --target "$TARGET"
       - name: macOS installer package
-        if: matrix.kind == 'macos'
+        if: runner.os == 'macOS'
         run: |
           mkdir -p pkgroot/bin
-          cp "stage/janus-$VERSION-$TARGET/janus" pkgroot/bin/
+          cp "target/$TARGET/release/janus" pkgroot/bin/
           pkgbuild --root pkgroot --identifier uk.co.mearman.janus --version "$VERSION" --install-location /usr/local "dist/janus-$VERSION-$TARGET.pkg"
       - name: Windows installer (MSI)
-        if: matrix.kind == 'windows'
+        if: runner.os == 'Windows'
         shell: pwsh
         run: |
           dotnet tool install --global wix --version $env:WIX_VERSION
-          wix build -arch ${{ matrix.wix_arch }} -d Version=$env:VERSION -d Binary="stage\janus-$env:VERSION-$env:TARGET\janus.exe" -o "dist\janus-$env:VERSION-$env:TARGET.msi" packaging\windows\janus.wxs
+          $arch = if ($env:TARGET.StartsWith("aarch64")) { "arm64" } else { "x64" }
+          wix build -arch $arch -d Version=$env:VERSION -d Binary="target\$env:TARGET\release\janus.exe" -pdbtype none -o "dist\janus-$env:VERSION-$env:TARGET.msi" packaging\windows\janus.wxs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist-${{ matrix.target }}
           path: dist/*
 
+  # The crates as crates.io gets them. The job that publishes them has the credentials, so it builds nothing.
+  pack:
+    needs: plan
+    if: needs.plan.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: ExaDev/sendforth@v0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: plan
+          path: ${{ runner.temp }}
+      - name: Install system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwayland-dev libfontconfig-dev
+      - run: sendforth pack --plan "$RUNNER_TEMP/plan.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packages
+          path: packages
+          if-no-files-found: error
+
   # Each prebuilt ISO holds the distribution's verified architectures and variant selection under GitHub's 2 GiB per-asset cap.
   # Anyone wanting another selection or kernel builds it with `janus build --distro ... --variant ... --arch ...`.
   isos:
     needs: plan
-    if: needs.plan.outputs.released == 'true'
+    if: needs.plan.outputs.release == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 120
     strategy:
@@ -329,10 +312,12 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends xorriso mtools dosfstools squashfs-tools e2fsprogs grub-pc-bin grub-efi-amd64-bin grub-common qemu-user ${{ matrix.extra_tools }}
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      - uses: ExaDev/sendforth@v0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          python-version: '3.13'
-      - run: python scripts/release/set-version.py "$VERSION"
+          name: plan
+          path: ${{ runner.temp }}
+      - run: sendforth prepare --plan "$RUNNER_TEMP/plan.json"
       - run: cargo build --release -p janusboot
       - name: Build the ISO
         run: |
@@ -376,116 +361,67 @@ jobs:
             meta/*
           compression-level: 0
 
-  # Tag, release, update the tap and bucket, and publish the crates.
+  # Tag, release, and update the tap and bucket.
   release:
-    needs: [plan, build, isos]
-    if: needs.plan.outputs.publish == 'true' && needs.plan.outputs.released == 'true'
+    needs: [plan, build, pack, isos]
+    if: needs.plan.outputs.publish == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write
     concurrency:
       group: release
       cancel-in-progress: false
-    outputs:
-      released: ${{ steps.guard.outputs.ok }}
     env:
       VERSION: ${{ needs.plan.outputs.version }}
       TAG: ${{ needs.plan.outputs.tag }}
-      GH_TOKEN: ${{ github.token }}
+      GITHUB_TOKEN: ${{ github.token }}
+      # The runner's /mnt volume has the room for the ISOs.
+      STAGE: /mnt/janus-release
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      # Everything was built from this commit. If main has moved on, the newer push releases it instead.
-      - id: guard
-        run: |
-          git fetch -q origin main
-          if [ "$(git rev-parse origin/main)" = "$GITHUB_SHA" ]; then echo ok=true >> "$GITHUB_OUTPUT"; else echo "main moved on; skipping"; echo ok=false >> "$GITHUB_OUTPUT"; fi
-      - if: steps.guard.outputs.ok == 'true'
-        name: Prepare release staging on /mnt
-        run: |
-          sudo mkdir -p /mnt/janus-release/artefacts /mnt/janus-release/dist
-          sudo chown -R "$USER:$USER" /mnt/janus-release
-      - if: steps.guard.outputs.ok == 'true'
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - uses: ExaDev/sendforth@v0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
+          name: plan
+          path: ${{ runner.temp }}
+      - run: sudo mkdir -p "$STAGE" && sudo chown "$USER:$USER" "$STAGE"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: dist-*
           path: /mnt/janus-release/artefacts
-      - if: steps.guard.outputs.ok == 'true'
-        name: Libraries for packaging the crates
+      - name: Notes with a link to every file
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwayland-dev libfontconfig-dev
-      - if: steps.guard.outputs.ok == 'true'
-        name: Commit the release
-        run: |
-          STAGE=/mnt/janus-release
-          find "$STAGE/artefacts" -type f ! -name 'notes.md' ! -name 'commits.json' ! -name '*.manifest.json' ! -name '*.wixpdb' -exec mv {} "$STAGE/dist/" \;
+          mkdir "$STAGE/dist"
+          find "$STAGE/artefacts" -type f ! -name '*.manifest.json' -exec mv {} "$STAGE/dist/" \;
           cp scripts/release/install.sh scripts/release/install.ps1 "$STAGE/dist/"
-          (cd "$STAGE/dist" && sha256sum * > ../SHA256SUMS && mv ../SHA256SUMS .)
-          python3 scripts/release/semver.py render-notes "$VERSION" "$STAGE/artefacts/plan/commits.json" "$STAGE/artefacts" "$STAGE/notes.md"
-          python3 scripts/release/semver.py verify-notes "$STAGE/notes.md" "$VERSION" "$STAGE/dist" --manifests "$STAGE/artefacts"
-          python3 scripts/release/set-version.py "$VERSION"
-          python3 scripts/release/render-packaging.py "$VERSION" "$STAGE/dist"
-          cargo update --workspace
-          git config user.name "Joseph Mearman"
-          git config user.email "joseph@mearman.co.uk"
-          git add Cargo.toml Cargo.lock crates/*/Cargo.toml Formula/janus.rb bucket/janus.json
-          git commit -m "chore(release): $TAG"
-          git push origin HEAD:main
-      - if: steps.guard.outputs.ok == 'true'
-        name: GitHub release
-        # Creating the release creates its tag at the release commit, so a failure here leaves no tag without a release.
-        run: gh release create "$TAG" /mnt/janus-release/dist/* --title "$TAG" --notes-file /mnt/janus-release/notes.md --target "$(git rev-parse HEAD)"
+          sendforth notes > "$STAGE/changes.md"
+          python3 scripts/release/downloads.py render "$VERSION" "$STAGE/changes.md" "$STAGE/artefacts" "$STAGE/notes.md"
+          python3 scripts/release/downloads.py verify "$STAGE/notes.md" "$VERSION" "$STAGE/dist" --manifests "$STAGE/artefacts"
+      - run: sendforth release --plan "$RUNNER_TEMP/plan.json"
+      - run: sendforth upload --plan "$RUNNER_TEMP/plan.json" "$STAGE/dist"
+      - run: gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file "$STAGE/notes.md"
+      - run: sendforth finalise --plan "$RUNNER_TEMP/plan.json"
+      - run: sendforth tap --plan "$RUNNER_TEMP/plan.json"
 
-  # Publish the crates with crates.io trusted publishing: a short-lived token minted from this run's OIDC identity,
-  # so no registry secret is stored. crates.io only accepts a trusted publisher for a crate that already exists,
-  # so a crate not yet on the index is skipped here (its first publish is manual) rather than failing the release.
+  # Publish the crates with crates.io trusted publishing: a short-lived token from this run's identity, so no registry secret is stored.
   publish:
-    needs: [plan, release]
-    if: needs.release.outputs.released == 'true'
+    needs: release
     runs-on: ubuntu-latest
     permissions:
-      contents: read
       id-token: write
-    env:
-      TAG: ${{ needs.plan.outputs.tag }}
-      VERSION: ${{ needs.plan.outputs.version }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ExaDev/sendforth@v0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          ref: ${{ needs.plan.outputs.tag }}
-      - name: Libraries for packaging the crates
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwayland-dev libfontconfig-dev
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+          name: plan
+          path: ${{ runner.temp }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          key: publish
-      # Until a trusted publisher is configured on crates.io this step fails; that is a setup state, not a build failure.
-      - id: auth
-        continue-on-error: true
-        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
-      - if: steps.auth.outcome != 'success'
-        run: echo "::warning::No crates.io trusted publisher is configured for this repository yet, so the crates were not published"
-      - name: Publish
-        if: steps.auth.outcome == 'success'
-        env:
-          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
-        run: |
-          # janusboot-core first: the others depend on it, and the index needs a moment to list it.
-          for crate in janusboot-core janusboot-helper janusboot janusboot-gui; do
-            code=$(curl -s -o /dev/null -w '%{http_code}' -A "janus-release-ci" "https://crates.io/api/v1/crates/$crate")
-            if [ "$code" = 404 ]; then
-              echo "::notice::$crate is not on crates.io yet; its first publish and trusted publisher are set up by hand"
-              continue
-            fi
-            if curl -fsS -A "janus-release-ci" "https://crates.io/api/v1/crates/$crate/versions" | grep -q "\"num\":\"$VERSION\""; then
-              echo "$crate $VERSION is already published"
-              continue
-            fi
-            cargo publish -p "$crate"
-            if [ "$crate" = janusboot-core ]; then sleep 30; fi
-          done
+          name: packages
+          path: packages
+      - run: sendforth publish cargo --plan "$RUNNER_TEMP/plan.json" packages
 
   # Installs the latest release the way a user would, through the Homebrew tap and the Scoop bucket, and the one-line installers.
   # Runs after a release and on a manual run, and fails if the installed version is not the latest release.

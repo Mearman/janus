@@ -5,38 +5,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-import semver
+import downloads
 
 SCRIPTS_DIR = Path(__file__).resolve().parent
-
-
-class Parse(unittest.TestCase):
-    def test_features_and_fixes_are_released(self):
-        self.assertEqual(semver.parse("feat(iso): add bios", ""), ("feat", "iso", "add bios"))
-        self.assertEqual(semver.parse("fix: stop crash", ""), ("fix", None, "stop crash"))
-        self.assertEqual(semver.parse("perf: faster", "")[0], "perf")
-
-    def test_other_types_are_not_released(self):
-        for subject in ["docs: x", "chore: x", "ci: x", "test: x", "style: x", "refactor: x", "not conventional"]:
-            self.assertIsNone(semver.parse(subject, ""), subject)
-
-    def test_breaking_change_by_bang_or_footer(self):
-        self.assertEqual(semver.parse("feat!: drop flag", "")[0], "breaking")
-        self.assertEqual(semver.parse("fix: x", "BREAKING CHANGE: gone")[0], "breaking")
-        self.assertEqual(semver.parse("chore!: drop old", "")[0], "breaking")
-
-
-class Bump(unittest.TestCase):
-    def test_zero_major_follows_cargo(self):
-        self.assertEqual(semver.bump("0.1.0", {"breaking"}), "0.2.0")
-        self.assertEqual(semver.bump("0.1.4", {"feat"}), "0.2.0")
-        self.assertEqual(semver.bump("0.1.4", {"fix"}), "0.1.5")
-        self.assertEqual(semver.bump("0.1.4", {"perf", "fix"}), "0.1.5")
-
-    def test_from_one_point_zero(self):
-        self.assertEqual(semver.bump("1.2.3", {"breaking", "feat"}), "2.0.0")
-        self.assertEqual(semver.bump("1.2.3", {"feat", "fix"}), "1.3.0")
-        self.assertEqual(semver.bump("1.2.3", {"fix"}), "1.2.4")
 
 
 def _sample_manifests(version: str):
@@ -147,15 +118,13 @@ def _sample_manifests(version: str):
 
 
 class Notes(unittest.TestCase):
-    def test_groups_by_kind_in_order(self):
-        text = semver.notes("0.2.0", [("a1", "fix", None, "stop crash"), ("b2", "feat", "iso", "add bios")])
-        self.assertLess(text.index("Features"), text.index("Fixes"))
-        self.assertIn("- **iso:** add bios (b2)", text)
-        self.assertIn("## 0.2.0", text)
+    def test_the_changes_come_first(self):
+        text = downloads.notes("0.2.0", "## Features\n\n- add bios\n\n")
+        self.assertTrue(text.startswith("## Features\n\n- add bios\n\n### Downloads\n"), text)
 
-    def test_includes_organized_direct_links_for_all_28_assets(self):
+    def test_includes_organized_direct_links_for_every_asset(self):
         version = "0.6.0"
-        text = semver.notes(version, [("a1", "feat", None, "add arch, bazzite, and versioned releases")])
+        text = downloads.notes(version, "- a change\n")
         for heading in (
             "### Downloads",
             "#### Install Scripts & Checksums",
@@ -166,20 +135,18 @@ class Notes(unittest.TestCase):
         ):
             self.assertIn(heading, text)
 
-        assets = semver.release_assets(version)
-        self.assertEqual(len(assets), 28)
+        assets = downloads.release_assets(version)
         for asset in assets:
-            self.assertIn(semver.download_url(version, asset), text)
+            self.assertIn(downloads.download_url(version, asset), text)
 
     def test_render_notes_orders_manifests_and_verify_notes_validates(self):
         version = "0.7.0"
-        commits = [("abc123", "feat", "cli", "add OS versions and variants")]
         manifests = _sample_manifests(version)
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            commits_file = root / "commits.json"
-            commits_file.write_text(json.dumps(commits))
+            changes_file = root / "changes.md"
+            changes_file.write_text("- a change\n")
 
             meta_dir = root / "artefacts"
             (meta_dir / "meta").mkdir(parents=True)
@@ -190,10 +157,10 @@ class Notes(unittest.TestCase):
             proc = subprocess.run(
                 [
                     sys.executable,
-                    str(SCRIPTS_DIR / "semver.py"),
-                    "render-notes",
+                    str(SCRIPTS_DIR / "downloads.py"),
+                    "render",
                     version,
-                    str(commits_file),
+                    str(changes_file),
                     str(meta_dir),
                     str(notes_path),
                 ],
@@ -220,15 +187,15 @@ class Notes(unittest.TestCase):
 
             dist = root / "dist"
             dist.mkdir()
-            iso_names = [semver.manifest_asset_name(m) for m in manifests]
-            for asset in semver.release_assets(version, iso_assets=iso_names):
+            iso_names = [downloads.manifest_asset_name(m) for m in manifests]
+            for asset in downloads.release_assets(version, iso_assets=iso_names):
                 (dist / asset).write_text("stub\n")
 
-            self.assertEqual(semver.verify_notes(notes_path, version, dist, meta_dir), [])
+            self.assertEqual(downloads.verify_notes(notes_path, version, dist, meta_dir), [])
 
             # Unbacked ISO in dist fails when --manifests is provided.
             (dist / f"janus-{version}-extra.iso").write_text("x\n")
-            errs = semver.verify_notes(notes_path, version, dist, meta_dir)
+            errs = downloads.verify_notes(notes_path, version, dist, meta_dir)
             self.assertTrue(any("no matching manifest" in e for e in errs), errs)
             (dist / f"janus-{version}-extra.iso").unlink()
 
@@ -238,12 +205,12 @@ class Notes(unittest.TestCase):
             bad_m = dict(manifests[0])
             bad_m["asset_filename"] = f"janus-{version}-ubuntu-server-desktop.iso"
             (bad_meta / "bad.manifest.json").write_text(json.dumps(bad_m))
-            errs = semver.verify_notes(notes_path, version, dist, bad_meta)
+            errs = downloads.verify_notes(notes_path, version, dist, bad_meta)
             self.assertTrue(any("OS version slug" in e for e in errs), errs)
 
     def test_verify_notes_accepts_complete_dist_and_rejects_mismatches(self):
         version = "0.6.0"
-        notes_text = semver.notes(version, [("a1", "feat", None, "release test")])
+        notes_text = downloads.notes(version, "- a change\n")
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -251,26 +218,26 @@ class Notes(unittest.TestCase):
             dist = root / "dist"
             dist.mkdir()
             notes_path.write_text(notes_text)
-            for asset in semver.release_assets(version):
+            for asset in downloads.release_assets(version):
                 (dist / asset).write_text("stub\n")
 
-            self.assertEqual(semver.verify_notes(notes_path, version, dist), [])
+            self.assertEqual(downloads.verify_notes(notes_path, version, dist), [])
 
             # Extra dist asset missing from notes fails
             (dist / f"janus-{version}-extra.txt").write_text("x\n")
-            errs = semver.verify_notes(notes_path, version, dist)
+            errs = downloads.verify_notes(notes_path, version, dist)
             self.assertTrue(any("missing direct download link" in e for e in errs), errs)
             (dist / f"janus-{version}-extra.txt").unlink()
 
             # Missing dist file referenced in notes fails
             (dist / f"janus-{version}-arch.iso").unlink()
-            errs = semver.verify_notes(notes_path, version, dist)
+            errs = downloads.verify_notes(notes_path, version, dist)
             self.assertTrue(any("does not exist" in e for e in errs), errs)
             (dist / f"janus-{version}-arch.iso").write_text("stub\n")
 
             # Unversioned asset outside exemption fails
             (dist / "janus-linux.iso").write_text("stub\n")
-            errs = semver.verify_notes(notes_path, version, dist)
+            errs = downloads.verify_notes(notes_path, version, dist)
             self.assertTrue(any("does not include version" in e for e in errs), errs)
             (dist / "janus-linux.iso").unlink()
 
@@ -279,42 +246,8 @@ class Notes(unittest.TestCase):
             bad_notes.write_text(
                 notes_text.replace(f"/download/v{version}/SHA256SUMS", "/download/v0.5.0/SHA256SUMS")
             )
-            errs = semver.verify_notes(bad_notes, version, dist)
+            errs = downloads.verify_notes(bad_notes, version, dist)
             self.assertTrue(any("wrong tag" in e or "tag 'v0.5.0'" in e for e in errs), errs)
-
-    def test_next_writes_commits_json(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            repo = Path(tmp)
-            env = {
-                "GIT_AUTHOR_NAME": "Test",
-                "GIT_AUTHOR_EMAIL": "test@example.com",
-                "GIT_COMMITTER_NAME": "Test",
-                "GIT_COMMITTER_EMAIL": "test@example.com",
-                "PATH": "/usr/bin:/bin:/usr/local/bin",
-            }
-            subprocess.run(["git", "init", "-q"], cwd=repo, env=env, check=True)
-            (repo / "Cargo.toml").write_text('[workspace.package]\nversion = "0.6.0"\n')
-            subprocess.run(["git", "add", "Cargo.toml"], cwd=repo, env=env, check=True)
-            subprocess.run(["git", "commit", "-q", "-m", "chore: init"], cwd=repo, env=env, check=True)
-            subprocess.run(["git", "tag", "v0.6.0"], cwd=repo, env=env, check=True)
-            (repo / "f.txt").write_text("hi\n")
-            subprocess.run(["git", "add", "f.txt"], cwd=repo, env=env, check=True)
-            subprocess.run(["git", "commit", "-q", "-m", "feat(ui): add variant picker"], cwd=repo, env=env, check=True)
-
-            commits_out = repo / "commits.json"
-            proc = subprocess.run(
-                [sys.executable, str(SCRIPTS_DIR / "semver.py"), "next", "--commits", str(commits_out)],
-                cwd=repo,
-                env=env,
-                capture_output=True,
-                text=True,
-                check=True,
-            )
-            self.assertIn("released=true", proc.stdout)
-            self.assertIn("version=0.7.0", proc.stdout)
-            data = json.loads(commits_out.read_text())
-            self.assertEqual(len(data), 1)
-            self.assertEqual(data[0][1:], ["feat", "ui", "add variant picker"])
 
 
 if __name__ == "__main__":

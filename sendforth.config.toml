@@ -1,0 +1,53 @@
+#:schema https://github.com/ExaDev/sendforth/releases/latest/download/sendforth.schema.json
+
+# The crates share one version and one tag.
+[groups.janus]
+mode = "fixed"
+members = ["*"]
+tag = "v{version}"
+
+[commit]
+mode = "commit"
+message = "chore(release): v{releases}"
+
+[build.janus]
+package = "janusboot"
+binaries = ["janus"]
+targets = [
+  # The oldest hosted image, so that the programs run with older versions of glibc too.
+  { target = "x86_64-unknown-linux-gnu", runner = "ubuntu-22.04", binaries = ["janus", "janus-helper", "janus-gui"] },
+  { target = "aarch64-unknown-linux-gnu", runner = "ubuntu-22.04-arm", binaries = ["janus", "janus-helper", "janus-gui"] },
+  "x86_64-apple-darwin",
+  "aarch64-apple-darwin",
+  "x86_64-pc-windows-msvc",
+  "aarch64-pc-windows-msvc",
+]
+
+[build.janus.archive]
+name = "{name}-{version}-{target}"
+files = ["LICENSE-MIT", "LICENSE-APACHE", "README.md"]
+
+[build.janus.linux]
+formats = ["deb", "rpm"]
+maintainer = "Joseph Mearman <joseph@mearman.co.uk>"
+locations = { janus-helper = "/usr/libexec/janus-helper" }
+files = [
+  { source = "packaging/org.janus.helper.policy", destination = "/usr/share/polkit-1/actions/org.janus.helper.policy" },
+  { source = "LICENSE-MIT", destination = "/usr/share/doc/janus/LICENSE-MIT" },
+  { source = "LICENSE-APACHE", destination = "/usr/share/doc/janus/LICENSE-APACHE" },
+]
+
+[release]
+checksums = "both"
+
+[publish.cargo]
+
+[taps.formula.janus]
+listing.description = "Build one bootable medium that boots machines of several CPU architectures"
+
+[taps.formula.janus.test]
+run = ["janus", "--version"]
+output = "janus"
+
+[taps.scoop.janus]
+listing.description = "Build one bootable medium that boots machines of several CPU architectures"

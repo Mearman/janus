@@ -1,32 +1,21 @@
 #!/usr/bin/env python3
-"""Work out the next semantic version from conventional commits and verify release notes.
+"""Write the table of downloads in the release notes, and check it against the files.
 
-    semver.py next [--notes FILE] [--commits FILE]
-        Print `released=`, `version=` and `tag=` lines.
-    semver.py render-notes VERSION COMMITS_FILE MANIFESTS_DIR OUTPUT_FILE
-        Render release notes using commits JSON and *.manifest.json metadata.
-    semver.py verify-notes NOTES_FILE VERSION DIST_DIR [--manifests MANIFESTS_DIR]
-        Verify release notes link every asset in DIST_DIR and match manifests.
-
-Rules, applied to the commits since the latest `v*` tag:
-  * `!` after the type or a `BREAKING CHANGE:` footer is a breaking change;
-  * `feat` is a feature; `fix` and `perf` are fixes; every other type is not released.
-Below 1.0.0 a breaking change or a feature bumps the minor version and a fix bumps the patch,
-which is how Cargo reads 0.x versions. From 1.0.0 a breaking change bumps the major version,
-a feature the minor and a fix the patch. With no tag yet, the first release is the workspace
-version in Cargo.toml.
+    downloads.py render VERSION CHANGES_FILE MANIFESTS_DIR OUTPUT_FILE
+        Write the release notes: the changes, then links to every file, with the ISOs described by their *.manifest.json.
+    downloads.py verify NOTES_FILE VERSION DIST_DIR [--manifests MANIFESTS_DIR]
+        Check that the notes link every file in DIST_DIR and nothing else, and match the manifests.
 """
 import argparse
 import json
 import re
-import subprocess
 import sys
 from pathlib import Path
 
 REPO = "Mearman/janus"
 UNVERSIONED_ASSETS = {"install.sh", "install.ps1", "SHA256SUMS"}
-HEADER = re.compile(r"^(?P<type>[a-z]+)(?:\((?P<scope>[^)]*)\))?(?P<bang>!)?: (?P<desc>.+)$")
-SECTIONS = [("breaking", "Breaking changes"), ("feat", "Features"), ("fix", "Fixes"), ("perf", "Performance")]
+# Finalising the release makes this file, after the notes are checked.
+MADE_LAST = {"SHA256SUMS"}
 DISTRO_NAMES = {
     "alpine": "Alpine Linux",
     "arch": "Arch Linux",
@@ -36,60 +25,6 @@ DISTRO_NAMES = {
     "ubuntu": "Ubuntu",
 }
 VARIANT_ORDER = {"server": 0, "desktop": 1, "kde": 0, "gnome": 1, "deck": 2, "deck-gnome": 3}
-
-
-def git(*args):
-    return subprocess.run(["git", *args], check=True, capture_output=True, text=True).stdout
-
-
-def latest_tag():
-    out = subprocess.run(
-        ["git", "describe", "--tags", "--abbrev=0", "--match", "v[0-9]*"],
-        capture_output=True,
-        text=True,
-    )
-    return out.stdout.strip() or None
-
-
-def parse(subject, body):
-    """Return (kind, scope, description) for a releasable commit, else None."""
-    m = HEADER.match(subject)
-    if not m:
-        return None
-    breaking = bool(m["bang"]) or re.search(r"^BREAKING[ -]CHANGE:", body, re.M) is not None
-    kind = "breaking" if breaking else m["type"]
-    if kind not in {"breaking", "feat", "fix", "perf"}:
-        return None
-    return kind, m["scope"], m["desc"]
-
-
-def commits_since(tag):
-    rng = f"{tag}..HEAD" if tag else "HEAD"
-    raw = git("log", rng, "--format=%h%x1f%s%x1f%b%x1e")
-    out = []
-    for rec in raw.split("\x1e"):
-        rec = rec.strip("\n")
-        if not rec:
-            continue
-        sha, subject, body = (rec.split("\x1f") + ["", ""])[:3]
-        hit = parse(subject.strip(), body)
-        if hit:
-            out.append((sha.strip(), *hit))
-    return out
-
-
-def bump(current, kinds):
-    major, minor, patch = (int(x) for x in current.split("."))
-    if "breaking" in kinds:
-        return f"{major + 1}.0.0" if major >= 1 else f"0.{minor + 1}.0"
-    if "feat" in kinds:
-        return f"{major}.{minor + 1}.0"
-    return f"{major}.{minor}.{patch + 1}"
-
-
-def cargo_version():
-    text = Path("Cargo.toml").read_text()
-    return re.search(r'^version = "(\d+\.\d+\.\d+)"', text, re.M).group(1)
 
 
 def download_url(version, asset):
@@ -103,11 +38,15 @@ def base_release_assets(version):
         "install.ps1",
         "SHA256SUMS",
         f"janus_{version}_amd64.deb",
-        f"janus-{version}.x86_64.rpm",
+        f"janus_{version}_amd64.deb.sha256",
+        f"janus-{version}-1.x86_64.rpm.sha256",
+        f"janus-{version}-1.x86_64.rpm",
         f"janus-{version}-x86_64-unknown-linux-gnu.tar.gz",
         f"janus-{version}-x86_64-unknown-linux-gnu.tar.gz.sha256",
         f"janus_{version}_arm64.deb",
-        f"janus-{version}.aarch64.rpm",
+        f"janus_{version}_arm64.deb.sha256",
+        f"janus-{version}-1.aarch64.rpm.sha256",
+        f"janus-{version}-1.aarch64.rpm",
         f"janus-{version}-aarch64-unknown-linux-gnu.tar.gz",
         f"janus-{version}-aarch64-unknown-linux-gnu.tar.gz.sha256",
         f"janus-{version}-aarch64-apple-darwin.pkg",
@@ -134,6 +73,10 @@ def release_assets(version, iso_assets=None):
 
 def _link(version, asset):
     return f"[`{asset}`]({download_url(version, asset)})"
+
+
+def _sums(version, *assets):
+    return ", ".join(_link(version, f"{asset}.sha256") for asset in assets)
 
 
 def format_size(size_bytes: int) -> str:
@@ -181,17 +124,8 @@ def _manifest_variants_label(manifest: dict) -> str:
     return " + ".join(labels)
 
 
-def notes(version, commits, iso_manifests=None):
-    lines = [f"## {version}", ""]
-    for kind, title in SECTIONS:
-        group = [c for c in commits if c[1] == kind]
-        if not group:
-            continue
-        lines += [f"### {title}", ""]
-        for sha, _, scope, desc in group:
-            lines.append(f"- {f'**{scope}:** ' if scope else ''}{desc} ({sha})")
-        lines.append("")
-
+def notes(version, changes, iso_manifests=None):
+    lines = [changes.rstrip(), ""]
     lines += [
         "### Downloads",
         "",
@@ -209,22 +143,22 @@ def notes(version, commits, iso_manifests=None):
             "| x86_64 (`amd64`) | "
             + _link(version, f"janus_{version}_amd64.deb")
             + " | "
-            + _link(version, f"janus-{version}.x86_64.rpm")
+            + _link(version, f"janus-{version}-1.x86_64.rpm")
             + " | "
             + _link(version, f"janus-{version}-x86_64-unknown-linux-gnu.tar.gz")
             + " | "
-            + _link(version, f"janus-{version}-x86_64-unknown-linux-gnu.tar.gz.sha256")
+            + _sums(version, f"janus_{version}_amd64.deb", f"janus-{version}-1.x86_64.rpm", f"janus-{version}-x86_64-unknown-linux-gnu.tar.gz")
             + " |"
         ),
         (
             "| aarch64 (`arm64`) | "
             + _link(version, f"janus_{version}_arm64.deb")
             + " | "
-            + _link(version, f"janus-{version}.aarch64.rpm")
+            + _link(version, f"janus-{version}-1.aarch64.rpm")
             + " | "
             + _link(version, f"janus-{version}-aarch64-unknown-linux-gnu.tar.gz")
             + " | "
-            + _link(version, f"janus-{version}-aarch64-unknown-linux-gnu.tar.gz.sha256")
+            + _sums(version, f"janus_{version}_arm64.deb", f"janus-{version}-1.aarch64.rpm", f"janus-{version}-aarch64-unknown-linux-gnu.tar.gz")
             + " |"
         ),
         "",
@@ -324,7 +258,7 @@ def verify_notes(notes_path: Path, version: str, dist_dir: Path, manifests_dir: 
     if not dist_files:
         return [f"dist directory is empty: {dist_dir}"]
 
-    dist_set = set(dist_files)
+    dist_set = set(dist_files) | MADE_LAST
     for name in dist_files:
         if name not in UNVERSIONED_ASSETS and version not in name:
             errors.append(f"release asset '{name}' does not include version '{version}'")
@@ -381,64 +315,32 @@ def verify_notes(notes_path: Path, version: str, dist_dir: Path, manifests_dir: 
     return errors
 
 
-def next_release():
-    tag = latest_tag()
-    commits = commits_since(tag)
-    if not commits:
-        return None
-    if tag is None:
-        version = cargo_version()
-    else:
-        version = bump(tag.lstrip("v"), {c[1] for c in commits})
-    return version, commits
-
-
 def main():
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="command", required=True)
 
-    p_next = sub.add_parser("next")
-    p_next.add_argument("--notes", type=Path)
-    p_next.add_argument("--commits", type=Path)
-
-    p_render = sub.add_parser("render-notes")
+    p_render = sub.add_parser("render")
     p_render.add_argument("version")
-    p_render.add_argument("commits_file", type=Path)
+    p_render.add_argument("changes_file", type=Path)
     p_render.add_argument("manifests_dir", type=Path)
     p_render.add_argument("output_file", type=Path)
 
-    p_verify = sub.add_parser("verify-notes")
+    p_verify = sub.add_parser("verify")
     p_verify.add_argument("notes_file", type=Path)
     p_verify.add_argument("version")
     p_verify.add_argument("dist_dir", type=Path)
     p_verify.add_argument("--manifests", type=Path)
 
     args = ap.parse_args()
-    if args.command == "next":
-        found = next_release()
-        if found is None:
-            print("released=false")
-            return 0
-        version, commits = found
-        if args.notes:
-            args.notes.write_text(notes(version, commits))
-        if args.commits:
-            args.commits.write_text(json.dumps(commits, indent=2) + "\n")
-        print("released=true")
-        print(f"version={version}")
-        print(f"tag=v{version}")
-        return 0
-
-    if args.command == "render-notes":
-        commits = [tuple(c) for c in json.loads(args.commits_file.read_text())]
+    if args.command == "render":
         manifests = load_manifests(args.manifests_dir)
-        args.output_file.write_text(notes(args.version, commits, iso_manifests=manifests))
+        args.output_file.write_text(notes(args.version, args.changes_file.read_text(), iso_manifests=manifests))
         return 0
 
     errors = verify_notes(args.notes_file, args.version, args.dist_dir, args.manifests)
     if errors:
         for err in errors:
-            print(f"verify-notes error: {err}", file=sys.stderr)
+            print(f"downloads.py: {err}", file=sys.stderr)
         return 1
     return 0
 
