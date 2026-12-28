@@ -1,34 +1,21 @@
 {
-  "version": "0.7.0",
-  "description": "Build one bootable medium that boots machines of several CPU architectures",
-  "homepage": "https://github.com/Mearman/janus",
-  "license": "MIT OR Apache-2.0",
-  "architecture": {
-    "64bit": {
-      "url": "https://github.com/Mearman/janus/releases/download/v0.7.0/janus-0.7.0-x86_64-pc-windows-msvc.zip",
-      "hash": "a02966a605ee70c141c080ec36174fca327c324bb91439388760e52a1e9df30c",
-      "extract_dir": "janus-0.7.0-x86_64-pc-windows-msvc"
-    },
-    "arm64": {
-      "url": "https://github.com/Mearman/janus/releases/download/v0.7.0/janus-0.7.0-aarch64-pc-windows-msvc.zip",
-      "hash": "0afef6106bd8cf0ff938e28bfc736530b8bbddb70e492d5ec2c1b14dcdc9754c",
-      "extract_dir": "janus-0.7.0-aarch64-pc-windows-msvc"
-    }
-  },
-  "bin": "janus.exe",
-  "checkver": {
-    "github": "https://github.com/Mearman/janus"
-  },
-  "autoupdate": {
+    "version": "0.8.0",
+    "description": "Build one bootable medium that boots machines of several CPU architectures",
+    "homepage": "https://github.com/Mearman/janus",
+    "license": "MIT OR Apache-2.0",
     "architecture": {
-      "64bit": {
-        "url": "https://github.com/Mearman/janus/releases/download/v$version/janus-$version-x86_64-pc-windows-msvc.zip",
-        "extract_dir": "janus-$version-x86_64-pc-windows-msvc"
-      },
-      "arm64": {
-        "url": "https://github.com/Mearman/janus/releases/download/v$version/janus-$version-aarch64-pc-windows-msvc.zip",
-        "extract_dir": "janus-$version-aarch64-pc-windows-msvc"
-      }
-    }
-  }
+        "64bit": {
+            "url": "https://github.com/Mearman/janus/releases/download/v0.8.0/janus-0.8.0-x86_64-pc-windows-msvc.zip",
+            "hash": "1d1758ab31a4efb334a37eabeb5b6f9a014b68309dca3cdd848aef4e0bad68bb",
+            "extract_dir": "janus-0.8.0-x86_64-pc-windows-msvc"
+        },
+        "arm64": {
+            "url": "https://github.com/Mearman/janus/releases/download/v0.8.0/janus-0.8.0-aarch64-pc-windows-msvc.zip",
+            "hash": "ab737584203632592514a8da78deecb48c93823b3c8239a452f4bbfcd15e8f11",
+            "extract_dir": "janus-0.8.0-aarch64-pc-windows-msvc"
+        }
+    },
+    "bin": [
+        "janus.exe"
+    ]
 }
